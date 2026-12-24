@@ -1,0 +1,14 @@
+bin/
+obj/
+.godot/
+.vs/
+.vscode/
+build/
+TestResults/
+node_modules/
+*.user
+# 秘密鍵や証明書は絶対に登録しない
+*.pfx
+*.pem
+*.key
+*.cer

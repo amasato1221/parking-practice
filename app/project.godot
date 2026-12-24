@@ -1,0 +1,22 @@
+config_version=5
+
+[application]
+
+config/name="駐車練習ソフト"
+run/main_scene="res://Main.tscn"
+config/features=PackedStringArray("4.8", "C#", "Forward Plus")
+
+[display]
+
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+
+[dotnet]
+
+project/assembly_name="ParkingPractice.App"
+
+[rendering]
+
+anti_aliasing/quality/msaa_3d=2

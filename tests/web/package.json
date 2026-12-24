@@ -1,0 +1,6 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test --experimental-test-coverage --test-coverage-include=**/client-core.js" },
+  "devDependencies": { "playwright": "1.63.0" }
+}

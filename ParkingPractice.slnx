@@ -1,0 +1,14 @@
+<Solution>
+  <Folder Name="/app/">
+    <Project Path="app/ParkingPractice.App.csproj">
+      <BuildType Project="Debug" />
+    </Project>
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="src/ParkingPractice.Connection/ParkingPractice.Connection.csproj" />
+    <Project Path="src/ParkingPractice.Core/ParkingPractice.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/ParkingPractice.Tests/ParkingPractice.Tests.csproj" />
+  </Folder>
+</Solution>

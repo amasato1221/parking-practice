@@ -1,0 +1,91 @@
+name: テスト
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  dotnet:
+    name: .NET (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet test tests/ParkingPractice.Tests
+
+  web:
+    name: 操作画面
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: tests/web
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm test
+
+  windows-app:
+    name: Windows用の実行ファイル
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      RELEASE: https://github.com/godotengine/godot/releases/download/4.8-stable
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - name: Godotを準備
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/godot.zip" "$RELEASE/Godot_v4.8-stable_mono_win64.zip"
+          curl -sSfL -o "$RUNNER_TEMP/templates.zip" "$RELEASE/Godot_v4.8-stable_mono_export_templates.tpz"
+          unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP/godot"
+          templates="$APPDATA/Godot/export_templates/4.8.stable.mono"
+          mkdir -p "$templates"
+          unzip -qj "$RUNNER_TEMP/templates.zip" 'templates/version.txt' 'templates/windows_*_x86_64*.exe' -d "$templates"
+      - name: 書き出し
+        run: |
+          mkdir -p build/windows
+          godot=$(ls "$RUNNER_TEMP"/godot/*/*_console.exe)
+          "$godot" --headless --path app --import
+          "$godot" --headless --path app --export-release Windows
+          test -d build/windows/data_ParkingPractice.App_windows_x86_64
+      - name: 起動して通信を確かめる
+        shell: pwsh
+        run: |
+          $app = Start-Process build/windows/ParkingPractice.exe -ArgumentList '--headless' -PassThru
+          try {
+            $ok = $false
+            foreach ($i in 1..30) {
+              Start-Sleep 1
+              curl.exe -sf -o NUL http://127.0.0.1:47080/
+              if ($LASTEXITCODE -ne 0) { continue }
+              curl.exe -sfk -o NUL https://127.0.0.1:47443/
+              if ($LASTEXITCODE -eq 0) { $ok = $true; break }
+            }
+            if (-not $ok) { throw '起動または通信に失敗しました' }
+          } finally { Stop-Process $app -ErrorAction SilentlyContinue }
+          exit 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ParkingPractice-windows
+          path: build/windows
