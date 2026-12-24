@@ -58,10 +58,10 @@ jobs:
         run: |
           curl -sSfL -o "$RUNNER_TEMP/godot.zip" "$RELEASE/Godot_v4.8-stable_mono_win64.zip"
           curl -sSfL -o "$RUNNER_TEMP/templates.zip" "$RELEASE/Godot_v4.8-stable_mono_export_templates.tpz"
-          unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP/godot"
+          7z x -y -bso0 -o"$RUNNER_TEMP/godot" "$RUNNER_TEMP/godot.zip"
           templates="$APPDATA/Godot/export_templates/4.8.stable.mono"
           mkdir -p "$templates"
-          unzip -qj "$RUNNER_TEMP/templates.zip" 'templates/version.txt' 'templates/windows_*_x86_64*.exe' -d "$templates"
+          7z e -y -bso0 -o"$templates" "$RUNNER_TEMP/templates.zip" 'templates/version.txt' 'templates/windows_*_x86_64*.exe'
       - name: 書き出し
         run: |
           mkdir -p build/windows
