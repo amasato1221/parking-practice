@@ -7,7 +7,7 @@ using ParkingPractice.Core;
 
 namespace ParkingPractice.App;
 
-/// <summary>接続の試作の画面。端末の傾きに合わせてハンドルを回し、遅れを表示する。</summary>
+/// <summary>バック駐車の練習画面。端末またはキーボードの操作で車を動かす。</summary>
 public partial class Main : Node3D
 {
     private const int SecurePort = 47443;
@@ -19,19 +19,46 @@ public partial class Main : Node3D
     private readonly ControlSession _session = new(Now);
     private readonly PairingManager _pairing = new();
     private readonly LatencyMeter _latency = new();
-    private readonly SteeringWheel _wheel = new();
-    private readonly ConnectionPanel _panel = new();
+    private readonly Practice _practice;
+    private readonly DrivingDesk _desk;
+    private readonly PlayerCar _car;
+    private readonly Camera3D _topCamera = new()
+    {
+        Projection = Camera3D.ProjectionType.Orthogonal, Size = 13.5f, RotationDegrees = new Vector3(-90, 0, 0),
+    };
+
+    private readonly Sounds _sounds = new();
+    private readonly PanelContainer _menu = new();
+    private readonly ConnectionPanel _panel = new() { Visible = false };
     private readonly Label _status = new();
-    private readonly Label _details = new();
+    private readonly Label _drive = new();
+    private readonly TireIndicator _tires = new() { SizeFlagsHorizontal = Control.SizeFlags.ShrinkCenter };
+    private readonly Label _latencyText = new();
     private readonly Label _sensitivity = new();
+    private readonly VehicleSpec _spec = VehicleSpec.LoadStandard();
     private IReadOnlyList<IPAddress> _addresses = [];
     private int _addressIndex;
+    private int _contactCount;
+    private bool _wasCompleted;
+    private bool _usedKeyboard = true;
+    private string? _serverError;
     private ConnectionServer? _server;
+
+    /// <summary>練習の準備をする。</summary>
+    public Main()
+    {
+        _practice = new Practice(_spec, ParkingLot.CreateReverse(_spec));
+        _desk = new DrivingDesk(_session, _practice);
+        _car = new PlayerCar(_spec);
+    }
 
     /// <inheritdoc/>
     public override void _Ready()
     {
-        BuildScene();
+        AddChild(new LotModel(_practice.Lot, _spec));
+        AddChild(_car);
+        AddChild(_topCamera);
+        AddChild(_sounds);
         BuildInterface();
         StartServer();
     }
@@ -39,25 +66,43 @@ public partial class Main : Node3D
     /// <inheritdoc/>
     public override void _Process(double delta)
     {
-        if (_server is null)
+        _desk.Update(ReadKeys(), delta);
+        var snapshot = _session.GetSnapshot();
+        _latency.OnFrame(snapshot, Now(), delta * 1000);
+        ShowCar(delta);
+        ShowStatus(snapshot);
+        PlaySounds();
+
+        // 端末がつながったら景色を広く見せ、接続をやり直すときは再びQRコードを出す。
+        if (_desk.UsesKeyboard != _usedKeyboard)
+        {
+            _usedKeyboard = _desk.UsesKeyboard;
+            _menu.Visible = _usedKeyboard;
+        }
+    }
+
+    /// <inheritdoc/>
+    public override void _UnhandledKeyInput(InputEvent @event)
+    {
+        if (@event is not InputEventKey { Pressed: true, Echo: false } key)
         {
             return;
         }
 
-        var snapshot = _session.GetSnapshot();
-        _latency.OnFrame(snapshot, Now(), delta * 1000);
-        _wheel.WheelDegrees = snapshot.WheelDegrees;
-        _status.Text = snapshot switch
+        switch (key.Keycode)
         {
-            { State: ControlState.Waiting } => "iPhoneの接続を待っています",
-            { State: ControlState.Paused, CanResume: true } => "一時停止中です。iPhoneの「再開」を押してください",
-            { State: ControlState.Paused } => "操作が途切れたため停止しました",
-            { IsTiltReliable: false } => "iPhoneを立てて持ってください",
-            _ => "操作できます",
-        };
-        _details.Text = $"ハンドル: {snapshot.WheelDegrees:+0;-0;0}度 ({snapshot.WheelDegrees / 360:+0.0;-0.0;0.0}回転)\n"
-            + $"端末の傾き: {snapshot.TiltDegrees:+0;-0;0}度\n"
-            + DescribeLatency();
+            case Key.P: _desk.PressGear(Gear.P); break;
+            case Key.R: _desk.PressGear(Gear.R); break;
+            case Key.N: _desk.PressGear(Gear.N); break;
+            case Key.D: _desk.PressGear(Gear.D); break;
+            case Key.Q: _desk.PressView(ViewDirection.Left); break;
+            case Key.W: _desk.PressView(ViewDirection.Front); break;
+            case Key.E: _desk.PressView(ViewDirection.Right); break;
+            case Key.S: _desk.PressView(ViewDirection.Back); break;
+            case Key.T: _desk.PressView(ViewDirection.Top); break;
+            case Key.Backspace: _desk.PressRestart(); break;
+            case Key.Escape: ToggleMenu(); break;
+        }
     }
 
     /// <inheritdoc/>
@@ -71,6 +116,73 @@ public partial class Main : Node3D
     }
 
     private static double Now() => Stopwatch.GetTimestamp() * 1000.0 / Stopwatch.Frequency;
+
+    private static DriveKeys ReadKeys() => new(
+        Input.IsKeyPressed(Key.Left),
+        Input.IsKeyPressed(Key.Right),
+        Input.IsKeyPressed(Key.Up),
+        Input.IsKeyPressed(Key.Down) || Input.IsKeyPressed(Key.Space),
+        Input.IsKeyPressed(Key.C));
+
+    private void ShowCar(double delta)
+    {
+        var pose = _practice.DisplayPose;
+        _car.Place(pose.RearAxle, pose.Heading);
+        _car.WheelDegrees = _desk.Input.WheelDegrees;
+        _car.SteerAngle = _practice.Vehicle.SteerAngle;
+        _tires.SteerAngle = _practice.Vehicle.SteerAngle;
+        _car.View = _desk.View;
+        _car.UpdateHead(delta);
+        _topCamera.Current = _desk.View == ViewDirection.Top;
+        _topCamera.Position = new Vector3((float)pose.RearAxle.X, 30, 0);
+    }
+
+    private void ShowStatus(ControlSnapshot snapshot)
+    {
+        _status.Text = snapshot switch
+        {
+            { State: ControlState.Paused, CanResume: true } => "一時停止中です。iPhoneの「再開」を押してください",
+            { State: ControlState.Paused } => "操作が途切れたため停止しました",
+            _ => _practice.Notice switch
+            {
+                Notice.Contact => "当たりました。反対の方向へ動かしてください",
+                Notice.BrakeToShift => "止まってブレーキを踏みながら切り替えてください",
+                Notice.OutsideSlot => "枠に収まっていません。ブレーキを踏んで切り替え、動かし直してください",
+                Notice.WrongDirection => "前後の向きが逆です。後ろ向きに入れてください",
+                Notice.Completed => $"駐車できました。時間 {_practice.ElapsedSeconds:0}秒、接触 {_practice.ContactCount}回",
+                _ when snapshot is { State: ControlState.Active, IsTiltReliable: false } => "iPhoneを立てて持ってください",
+                _ when _practice.Vehicle.Gear == Gear.P => "青い枠へ後ろ向きに入れ、「P」で終わります",
+                _ => string.Empty,
+            },
+        };
+        var warns = _practice.Notice == Notice.Contact;
+        _status.AddThemeColorOverride("font_color", warns ? new Color("#ff8a7a") : Colors.White);
+        _drive.Text = $"{_practice.Vehicle.Gear}   {Math.Abs(_practice.Vehicle.Speed * 3.6):0} km/h   "
+            + $"ハンドル {DescribeWheel(_desk.Input.WheelDegrees)}   接触 {_practice.ContactCount}回";
+        _latencyText.Text = _serverError ?? DescribeLatency();
+    }
+
+    private static string DescribeWheel(double degrees) => Math.Abs(degrees) < 5
+        ? "まっすぐ"
+        : $"{(degrees > 0 ? "右" : "左")}へ{Math.Abs(degrees) / 360:0.0}回転";
+
+    private void PlaySounds()
+    {
+        if (_practice.ContactCount > _contactCount)
+        {
+            _sounds.PlayContact();
+        }
+
+        if (_practice.IsCompleted && !_wasCompleted)
+        {
+            _sounds.PlayCompleted();
+        }
+
+        _contactCount = _practice.ContactCount;
+        _wasCompleted = _practice.IsCompleted;
+    }
+
+    private void ToggleMenu() => _menu.Visible = !_menu.Visible;
 
     private string DescribeLatency()
     {
@@ -88,7 +200,7 @@ public partial class Main : Node3D
         _addresses = AddressSelector.GetLocalAddresses();
         if (_addresses.Count == 0)
         {
-            _status.Text = "ネットワークにつながっていません。Wi-Fiなどに接続してから起動し直してください";
+            _serverError = "ネットワークにつながっていません。Wi-Fiなどに接続してから起動し直してください";
             return;
         }
 
@@ -102,7 +214,7 @@ public partial class Main : Node3D
         }
         catch (SocketException)
         {
-            _status.Text = "通信を始められません。このソフトを二重に起動していないか確認してください";
+            _serverError = "通信を始められません。このソフトを二重に起動していないか確認してください";
             return;
         }
 
@@ -129,26 +241,6 @@ public partial class Main : Node3D
             _server!.GetSetupUrl(address), _server.GetConnectUrl(address), address.ToString(), _addresses.Count > 1);
     }
 
-    private void BuildScene()
-    {
-        AddChild(_wheel);
-
-        // 左の操作欄と下の文字に重ならないよう、ハンドルを右上寄りに映す。
-        AddChild(new Camera3D { Position = new Vector3(-0.13f, -0.03f, 0.75f), Fov = 50 });
-        AddChild(new DirectionalLight3D { RotationDegrees = new Vector3(-40, -30, 0), LightEnergy = 1.2f });
-        AddChild(new WorldEnvironment
-        {
-            Environment = new Godot.Environment
-            {
-                BackgroundMode = Godot.Environment.BGMode.Color,
-                BackgroundColor = new Color(0.32f, 0.36f, 0.42f),
-                AmbientLightSource = Godot.Environment.AmbientSource.Color,
-                AmbientLightColor = Colors.White,
-                AmbientLightEnergy = 0.6f,
-            },
-        });
-    }
-
     private void BuildInterface()
     {
         var root = new MarginContainer
@@ -156,28 +248,76 @@ public partial class Main : Node3D
             Theme = new Theme
             {
                 DefaultFont = new SystemFont { FontNames = ["Yu Gothic UI", "Meiryo", "Noto Sans CJK JP"] },
-                DefaultFontSize = 18,
+                DefaultFontSize = 16,
             },
+            MouseFilter = Control.MouseFilterEnum.Ignore,
         };
         root.SetAnchorsPreset(Control.LayoutPreset.FullRect);
         foreach (var side in (string[])["margin_left", "margin_top", "margin_right", "margin_bottom"])
         {
-            root.AddThemeConstantOverride(side, 24);
+            root.AddThemeConstantOverride(side, 16);
         }
 
-        var columns = new HBoxContainer();
-        columns.AddThemeConstantOverride("separation", 32);
-        root.AddChild(columns);
-        columns.AddChild(_panel);
-        _panel.Visible = false;
+        var toggle = new Button
+        {
+            Text = "接続と設定 (Esc)",
+            FocusMode = Control.FocusModeEnum.None,
+            SizeFlagsHorizontal = Control.SizeFlags.ShrinkEnd,
+            SizeFlagsVertical = Control.SizeFlags.ShrinkBegin,
+        };
+        toggle.Pressed += ToggleMenu;
+        root.AddChild(toggle);
+        root.AddChild(BuildCaptions());
+        root.AddChild(_menu);
+        BuildMenu();
 
-        var right = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
-        columns.AddChild(right);
-        _status.AddThemeFontSizeOverride("font_size", 28);
-        _status.AutowrapMode = TextServer.AutowrapMode.WordSmart;
-        right.AddChild(_status);
-        right.AddChild(new Control { SizeFlagsVertical = Control.SizeFlags.ExpandFill });
-        right.AddChild(_details);
+        var layer = new CanvasLayer();
+        layer.AddChild(root);
+        AddChild(layer);
+    }
+
+    /// <summary>景色の下端に出す、知らせ、タイヤの向き、車の状態。</summary>
+    private VBoxContainer BuildCaptions()
+    {
+        var captions = new VBoxContainer
+        {
+            SizeFlagsHorizontal = Control.SizeFlags.ShrinkCenter,
+            SizeFlagsVertical = Control.SizeFlags.ShrinkEnd,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        foreach (var (label, size) in ((Label, int)[])[(_status, 24), (_drive, 20)])
+        {
+            label.HorizontalAlignment = HorizontalAlignment.Center;
+            label.AddThemeFontSizeOverride("font_size", size);
+            label.AddThemeConstantOverride("outline_size", 8);
+            label.AddThemeColorOverride("font_outline_color", new Color(0, 0, 0, 0.75f));
+            captions.AddChild(label);
+        }
+
+        captions.AddChild(_tires);
+        captions.MoveChild(_tires, 1);
+        return captions;
+    }
+
+    private void BuildMenu()
+    {
+        _menu.SizeFlagsHorizontal = Control.SizeFlags.ShrinkBegin;
+        _menu.SizeFlagsVertical = Control.SizeFlags.ShrinkBegin;
+        _menu.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = new Color(0.08f, 0.09f, 0.11f, 0.92f),
+            ContentMarginLeft = 16, ContentMarginRight = 16, ContentMarginTop = 12, ContentMarginBottom = 12,
+            CornerRadiusTopLeft = 8, CornerRadiusTopRight = 8, CornerRadiusBottomLeft = 8, CornerRadiusBottomRight = 8,
+        });
+
+        var columns = new HBoxContainer();
+        columns.AddThemeConstantOverride("separation", 24);
+        _menu.AddChild(columns);
+        columns.AddChild(_panel);
+
+        var settings = new VBoxContainer { CustomMinimumSize = new Vector2(330, 0) };
+        settings.AddThemeConstantOverride("separation", 10);
+        columns.AddChild(settings);
 
         var slider = new HSlider
         {
@@ -185,17 +325,28 @@ public partial class Main : Node3D
             MaxValue = SteeringConverter.MaxFullLockTilt,
             Step = 5,
             Value = _session.FullLockTiltDegrees,
-            CustomMinimumSize = new Vector2(320, 32),
-            SizeFlagsHorizontal = Control.SizeFlags.ShrinkBegin,
+            CustomMinimumSize = new Vector2(0, 28),
+            FocusMode = Control.FocusModeEnum.None, // 矢印キーは運転に使う
         };
         slider.ValueChanged += SetSensitivity;
-        right.AddChild(_sensitivity);
-        right.AddChild(slider);
-        SetSensitivity(slider.Value);
+        foreach (var label in (Label[])[_sensitivity, _latencyText])
+        {
+            label.AutowrapMode = TextServer.AutowrapMode.Arbitrary;
+        }
 
-        var layer = new CanvasLayer();
-        layer.AddChild(root);
-        AddChild(layer);
+        settings.AddChild(_sensitivity);
+        settings.AddChild(slider);
+        settings.AddChild(_latencyText);
+        settings.AddChild(new Label
+        {
+            Text = "キーボードの操作 (iPhoneをつなぐまで)\n"
+                + "← →  ハンドル    C  中央に戻す\n"
+                + "↑  アクセル    ↓ / スペース  ブレーキ\n"
+                + "P  R  N  D  シフト\n"
+                + "Q  左    W  前    E  右    S  後ろ    T  真上\n"
+                + "Backspace  やり直す (いつでも使えます)",
+        });
+        SetSensitivity(slider.Value);
     }
 
     private void SetSensitivity(double tilt)

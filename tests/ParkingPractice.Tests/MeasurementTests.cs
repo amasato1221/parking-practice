@@ -60,5 +60,5 @@ public class MeasurementTests
     }
 
     private static ControlSnapshot Snapshot(long count, double? latency) =>
-        new(ControlState.Active, 0, 0, true, false, count, 100, latency);
+        new(ControlState.Active, 0, 0, true, false, count, 100, latency, 0, 0, ViewDirection.Front);
 }

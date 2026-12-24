@@ -277,6 +277,7 @@ public sealed class ConnectionServer : IAsyncDisposable
             while (true)
             {
                 var snapshot = _session.GetSnapshot();
+                var feedback = _session.Feedback;
                 await SendAsync(socket, new { type = "ping", id = _session.CreatePing() }, cancellation);
                 await SendAsync(
                     socket,
@@ -287,6 +288,9 @@ public sealed class ConnectionServer : IAsyncDisposable
                         wheel = Math.Round(snapshot.WheelDegrees),
                         reliable = snapshot.IsTiltReliable,
                         canResume = snapshot.CanResume,
+                        gear = feedback.Gear.ToString(),
+                        speed = Math.Round(Math.Abs(feedback.SpeedKmh)),
+                        notice = feedback.Notice.ToString(),
                     },
                     cancellation);
                 await timer.WaitForNextTickAsync(cancellation);

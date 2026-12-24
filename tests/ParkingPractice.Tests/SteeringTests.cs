@@ -41,7 +41,7 @@ public class SteeringTests
     [InlineData(-90, -540)]
     [InlineData(170, 540)] // 上限を超えない
     public void 傾きをハンドルの角度へ変換する(double tilt, double wheel) =>
-        Assert.Equal(wheel, new SteeringConverter().ToWheelDegrees(tilt), 6);
+        Assert.Equal(wheel, new SteeringConverter { FullLockTiltDegrees = 90 }.ToWheelDegrees(tilt), 6);
 
     [Fact]
     public void 反応しない範囲を出た直後に値が飛ばない() =>
@@ -52,13 +52,18 @@ public class SteeringTests
     [InlineData(45, 45)]
     [InlineData(60, 60)]
     [InlineData(120, 120)]
-    [InlineData(500, 120)]
+    [InlineData(180, 180)]
+    [InlineData(500, 180)]
     public void 感度を範囲内に丸める(double value, double expected)
     {
         var converter = new SteeringConverter { FullLockTiltDegrees = value };
         Assert.Equal(expected, converter.FullLockTiltDegrees);
         Assert.Equal(540, converter.ToWheelDegrees(expected), 6);
     }
+
+    [Fact]
+    public void 感度の標準は実機確認で選んだ120度() =>
+        Assert.Equal(120, new SteeringConverter().FullLockTiltDegrees);
 
     [Fact]
     public void 百八十度をまたいでも反対側へ飛ばない()

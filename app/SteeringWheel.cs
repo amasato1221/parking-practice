@@ -2,7 +2,7 @@ using Godot;
 
 namespace ParkingPractice.App;
 
-/// <summary>試作用の3Dのハンドル。</summary>
+/// <summary>3Dのハンドル。</summary>
 public partial class SteeringWheel : Node3D
 {
     private readonly Node3D _rotor = new();

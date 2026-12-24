@@ -9,8 +9,8 @@ public partial class ConnectionPanel : VBoxContainer
     private readonly TextureRect _setupQr = NewQr();
     private readonly TextureRect _connectQr = NewQr();
     private readonly Label _address = new() { AutowrapMode = TextServer.AutowrapMode.Arbitrary };
-    private readonly Button _nextAddress = new() { Text = "別のアドレスを使う" };
-    private readonly Button _renew = new() { Text = "QRコードを作り直す" };
+    private readonly Button _nextAddress = new() { Text = "別のアドレスを使う", FocusMode = FocusModeEnum.None };
+    private readonly Button _renew = new() { Text = "QRコードを作り直す", FocusMode = FocusModeEnum.None };
 
     /// <summary>別のアドレスを求められた。</summary>
     public event Action? NextAddressRequested;
@@ -45,7 +45,7 @@ public partial class ConnectionPanel : VBoxContainer
 
     private static TextureRect NewQr() => new()
     {
-        CustomMinimumSize = new Vector2(200, 200),
+        CustomMinimumSize = new Vector2(170, 170),
         ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
         StretchMode = TextureRect.StretchModeEnum.KeepAspect,
         TextureFilter = CanvasItem.TextureFilterEnum.Nearest,

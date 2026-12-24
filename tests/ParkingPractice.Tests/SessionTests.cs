@@ -9,11 +9,11 @@ public class SessionTests
     private double _now = 1000;
 
     // 右の縁を上にして持ち、時計回りに tilt 度傾けた姿勢。gamma が-90度なら面内の角度は beta に等しい。
-    private static ClientMessage.Input Held(double tilt, double time = 0) => new(time, tilt, -90);
+    private static ClientMessage.Input Held(double tilt, double time = 0) => new(time, tilt, -90, 0, 0, ViewDirection.Front);
 
-    private static ClientMessage.Input Flat => new(0, 0, 0);
+    private static ClientMessage.Input Flat => new(0, 0, 0, 0, 0, ViewDirection.Front);
 
-    private ControlSession NewSession() => new(() => _now);
+    private ControlSession NewSession() => new(() => _now) { FullLockTiltDegrees = 90 };
 
     private ControlSnapshot Hold(ControlSession session, double tilt, double milliseconds)
     {
@@ -176,6 +176,46 @@ public class SessionTests
     }
 
     [Fact]
+    public void ペダルと見る方向を伝え途切れたらブレーキをかける()
+    {
+        var session = NewSession();
+        Assert.Equal(1, session.GetSnapshot().Brake);
+        session.Handle(new ClientMessage.Input(0, 0, -90, 0.4, 0.2, ViewDirection.Left));
+        var active = session.GetSnapshot();
+        Assert.Equal((0.4, 0.2, ViewDirection.Left), (active.Throttle, active.Brake, active.View));
+        Assert.Equal(new DriveInput(0, 0.4, 0.2), active.Drive);
+        _now += 600;
+        var paused = session.GetSnapshot();
+        Assert.Equal((0, 1), (paused.Throttle, paused.Brake));
+        session.Reset();
+        Assert.Equal(ViewDirection.Front, session.GetSnapshot().View);
+    }
+
+    [Fact]
+    public void シフトとやり直しは操作中だけ届いた順に受け付ける()
+    {
+        var session = NewSession();
+        session.Handle(new ClientMessage.Shift(Gear.D)); // 接続を待っている間
+        session.Handle(Held(0));
+        session.Handle(new ClientMessage.Shift(Gear.R));
+        session.Handle(new ClientMessage.Restart());
+        Assert.Equal([new ClientMessage.Shift(Gear.R), new ClientMessage.Restart()], session.TakeCommands());
+        Assert.Empty(session.TakeCommands());
+        _now += 600;
+        session.Handle(new ClientMessage.Shift(Gear.R)); // 一時停止中
+        session.Handle(new ClientMessage.Restart());
+        Assert.Empty(session.TakeCommands());
+    }
+
+    [Fact]
+    public void 車の状態を端末へ渡せる()
+    {
+        var session = NewSession();
+        session.Feedback = new VehicleFeedback(Gear.R, -3, Notice.Contact);
+        Assert.Equal(new VehicleFeedback(Gear.R, -3, Notice.Contact), session.Feedback);
+    }
+
+    [Fact]
     public void 合言葉は一度だけ使え鍵で再接続できる()
     {
         var pairing = new PairingManager();
@@ -196,15 +236,17 @@ public class SessionTests
     }
 
     [Theory]
-    [InlineData("""{"type":"input","time":1.5,"beta":10,"gamma":-20}""")]
-    [InlineData("""{"type":"input","time":1,"beta":180,"gamma":90}""")]
-    [InlineData("""{"type":"input","time":1,"beta":-180,"gamma":-90}""")]
+    [InlineData("""{"type":"input","time":1.5,"beta":10,"gamma":-20,"throttle":0,"brake":1,"view":"Front"}""")]
+    [InlineData("""{"type":"input","time":1,"beta":180,"gamma":90,"throttle":0,"brake":1,"view":"Front"}""")]
+    [InlineData("""{"type":"input","time":1,"beta":-180,"gamma":-90,"throttle":0,"brake":1,"view":"Front"}""")]
     public void 姿勢を読み取る(string json) => Assert.IsType<ClientMessage.Input>(Parse(json));
 
     [Fact]
     public void そのほかのメッセージを読み取る()
     {
         Assert.IsType<ClientMessage.Center>(Parse("""{"type":"center"}"""));
+        Assert.IsType<ClientMessage.Restart>(Parse("""{"type":"restart"}"""));
+        Assert.Equal(new ClientMessage.Shift(Gear.R), Parse("""{"type":"shift","gear":"R"}"""));
         Assert.IsType<ClientMessage.Resume>(Parse("""{"type":"resume"}"""));
         Assert.Equal(new ClientMessage.Pong(3, 4.5), Parse("""{"type":"pong","id":3,"time":4.5}"""));
     }
@@ -218,17 +260,30 @@ public class SessionTests
     [InlineData("""{"type":1}""")]
     [InlineData("""{"type":"other"}""")]
     // 姿勢: 3つの値のどれか1つが欠けた場合
-    [InlineData("""{"type":"input","beta":1,"gamma":1}""")]
-    [InlineData("""{"type":"input","time":1,"gamma":1}""")]
-    [InlineData("""{"type":"input","time":1,"beta":1}""")]
+    [InlineData("""{"type":"input","beta":1,"gamma":1,"throttle":0,"brake":1,"view":"Front"}""")]
+    [InlineData("""{"type":"input","time":1,"gamma":1,"throttle":0,"brake":1,"view":"Front"}""")]
+    [InlineData("""{"type":"input","time":1,"beta":1,"throttle":0,"brake":1,"view":"Front"}""")]
     // 数値の条件: 型が違う、有限でない
-    [InlineData("""{"type":"input","time":"1","beta":1,"gamma":1}""")]
-    [InlineData("""{"type":"input","time":1e999,"beta":1,"gamma":1}""")]
-    [InlineData("""{"type":"input","time":1,"beta":null,"gamma":null}""")]
+    [InlineData("""{"type":"input","time":"1","beta":1,"gamma":1,"throttle":0,"brake":1,"view":"Front"}""")]
+    [InlineData("""{"type":"input","time":1e999,"beta":1,"gamma":1,"throttle":0,"brake":1,"view":"Front"}""")]
+    [InlineData("""{"type":"input","time":1,"beta":null,"gamma":null,"throttle":0,"brake":1,"view":"Front"}""")]
     // 範囲の複数条件網羅: betaだけ、gammaだけ、両方が範囲外
-    [InlineData("""{"type":"input","time":1,"beta":181,"gamma":0}""")]
-    [InlineData("""{"type":"input","time":1,"beta":0,"gamma":91}""")]
-    [InlineData("""{"type":"input","time":1,"beta":181,"gamma":91}""")]
+    [InlineData("""{"type":"input","time":1,"beta":181,"gamma":0,"throttle":0,"brake":1,"view":"Front"}""")]
+    [InlineData("""{"type":"input","time":1,"beta":0,"gamma":91,"throttle":0,"brake":1,"view":"Front"}""")]
+    [InlineData("""{"type":"input","time":1,"beta":181,"gamma":91,"throttle":0,"brake":1,"view":"Front"}""")]
+    // ペダルの複数条件網羅: アクセルだけ、ブレーキだけ、両方が範囲外。下限側も確かめる
+    [InlineData("""{"type":"input","time":1,"beta":0,"gamma":0,"throttle":1.1,"brake":0,"view":"Front"}""")]
+    [InlineData("""{"type":"input","time":1,"beta":0,"gamma":0,"throttle":0,"brake":1.1,"view":"Front"}""")]
+    [InlineData("""{"type":"input","time":1,"beta":0,"gamma":0,"throttle":1.1,"brake":1.1,"view":"Front"}""")]
+    [InlineData("""{"type":"input","time":1,"beta":0,"gamma":0,"throttle":-0.1,"brake":0,"view":"Front"}""")]
+    [InlineData("""{"type":"input","time":1,"beta":0,"gamma":0,"brake":0,"view":"Front"}""")]
+    [InlineData("""{"type":"input","time":1,"beta":0,"gamma":0,"throttle":0,"view":"Front"}""")]
+    // 見る方向とシフト: ない、文字でない、決められた名前でない
+    [InlineData("""{"type":"input","time":1,"beta":0,"gamma":0,"throttle":0,"brake":0}""")]
+    [InlineData("""{"type":"shift"}""")]
+    [InlineData("""{"type":"shift","gear":1}""")]
+    [InlineData("""{"type":"shift","gear":"1"}""")]
+    [InlineData("""{"type":"shift","gear":"X"}""")]
     // 時刻合わせ: 4つの条件のどれか1つだけが不正
     [InlineData("""{"type":"pong","id":1}""")]
     [InlineData("""{"type":"pong","time":1}""")]

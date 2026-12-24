@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  chooseSecret, describeState, hasOrientation, retryDelay, uiRotation,
+  chooseSecret, describeState, hasOrientation, pedalDepth, retryDelay, uiRotation,
 } from '../../src/ParkingPractice.Connection/wwwroot/client-core.js';
 
 test('姿勢の値がそろっているかの全4通り', () => {
@@ -29,12 +29,38 @@ test('合言葉の選び方', () => {
   assert.equal(chooseSecret(null, null), null);
 });
 
+test('指を滑らせた量でペダルの深さが変わる', () => {
+  const start = { x: 100, y: 100 };
+  const depth = (x, y, rotation) => Math.round(pedalDepth(start, { x, y }, rotation) * 1000) / 1000;
+  assert.equal(depth(100, 100, 90), 0.2); // 置いただけ
+  // 画面を回す向きごとに、操作画面での「上」が変わる。
+  assert.equal(depth(155, 100, 90), 0.6);
+  assert.equal(depth(45, 100, -90), 0.6);
+  assert.equal(depth(100, 45, 0), 0.6);
+  assert.equal(depth(100, 200, 90), 0.2); // 横への動きは無視する
+  assert.equal(depth(500, 100, 90), 1); // 上限と下限
+  assert.equal(depth(0, 100, 90), 0);
+});
+
 test('状態の表示', () => {
-  const view = (state, reliable, canResume) => describeState({ state, reliable, canResume });
+  const view = (state, reliable, canResume, notice = 'None') =>
+    describeState({ state, reliable, canResume, notice });
   assert.equal(view('paused', true, true).resume, true);
   assert.equal(view('paused', true, false).resume, false);
+  assert.equal(view('paused', true, false, 'Contact').alert, false);
   assert.match(view('active', false, false).text, /立てて/);
-  assert.equal(view('active', true, false).text, '操作できます');
+  assert.equal(view('active', true, false).text, '');
   assert.equal(view('waiting', false, false).text, '準備しています');
   assert.equal(view('waiting', true, false).text, '準備しています');
+});
+
+test('運転中の知らせ', () => {
+  const view = (notice) => describeState({ state: 'active', reliable: true, canResume: false, notice });
+  assert.match(view('Contact').text, /当たりました/);
+  assert.equal(view('Contact').alert, true);
+  assert.match(view('BrakeToShift').text, /ブレーキ/);
+  assert.equal(view('BrakeToShift').alert, false);
+  assert.match(view('OutsideSlot').text, /収まっていません/);
+  assert.match(view('WrongDirection').text, /逆/);
+  assert.match(view('Completed').text, /駐車できました/);
 });

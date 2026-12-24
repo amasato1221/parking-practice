@@ -10,12 +10,15 @@ public sealed class SteeringConverter
     public const double MinFullLockTilt = 45;
 
     /// <summary>いっぱいまで切るのに必要な傾きの上限。</summary>
-    public const double MaxFullLockTilt = 120;
+    public const double MaxFullLockTilt = 180;
+
+    /// <summary>いっぱいまで切るのに必要な傾きの標準。実機確認で選ばれた値。</summary>
+    public const double DefaultFullLockTilt = 120;
 
     /// <summary>中央付近で反応しない範囲。</summary>
     public const double DeadZoneDegrees = 2;
 
-    private double _fullLockTilt = 90;
+    private double _fullLockTilt = DefaultFullLockTilt;
     private double? _lastAngle;
 
     /// <summary>いっぱいまで切るのに必要な傾き(感度)。範囲外の値は範囲内に丸める。</summary>

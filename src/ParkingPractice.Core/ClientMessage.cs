@@ -2,11 +2,38 @@ using System.Text.Json;
 
 namespace ParkingPractice.Core;
 
+/// <summary>運転席から見る方向。</summary>
+public enum ViewDirection
+{
+    /// <summary>前。</summary>
+    Front,
+
+    /// <summary>左。</summary>
+    Left,
+
+    /// <summary>右。</summary>
+    Right,
+
+    /// <summary>後ろ。</summary>
+    Back,
+
+    /// <summary>真上から。</summary>
+    Top,
+}
+
 /// <summary>端末から届くメッセージ。</summary>
 public abstract record ClientMessage
 {
-    /// <summary>端末の姿勢。</summary>
-    public sealed record Input(double DeviceTime, double Beta, double Gamma) : ClientMessage;
+    /// <summary>端末の姿勢と、押し続けている操作。</summary>
+    public sealed record Input(
+        double DeviceTime, double Beta, double Gamma, double Throttle, double Brake, ViewDirection View)
+        : ClientMessage;
+
+    /// <summary>シフトの切り替えの要求。</summary>
+    public sealed record Shift(Gear Gear) : ClientMessage;
+
+    /// <summary>やり直しの要求。</summary>
+    public sealed record Restart : ClientMessage;
 
     /// <summary>中央合わせの要求。</summary>
     public sealed record Center : ClientMessage;
@@ -36,6 +63,8 @@ public abstract record ClientMessage
                     "input" => ParseInput(root),
                     "center" => new Center(),
                     "resume" => new Resume(),
+                    "restart" => new Restart(),
+                    "shift" => Name<Gear>(root, "gear") is { } gear ? new Shift(gear) : null,
                     "pong" => ParsePong(root),
                     _ => null,
                 }
@@ -51,12 +80,17 @@ public abstract record ClientMessage
     {
         if (Number(root, "time") is not { } time
             || Number(root, "beta") is not { } beta
-            || Number(root, "gamma") is not { } gamma)
+            || Number(root, "gamma") is not { } gamma
+            || Number(root, "throttle") is not { } throttle
+            || Number(root, "brake") is not { } brake
+            || Name<ViewDirection>(root, "view") is not { } view)
         {
             return null;
         }
 
-        return Math.Abs(beta) <= 180 && Math.Abs(gamma) <= 90 ? new Input(time, beta, gamma) : null;
+        return Math.Abs(beta) <= 180 && Math.Abs(gamma) <= 90 && IsDepth(throttle) && IsDepth(brake)
+            ? new Input(time, beta, gamma, throttle, brake, view)
+            : null;
     }
 
     private static Pong? ParsePong(JsonElement root)
@@ -70,6 +104,29 @@ public abstract record ClientMessage
         }
 
         return new Pong(value, time);
+    }
+
+    private static bool IsDepth(double value) => value is >= 0 and <= 1;
+
+    // 名前と完全に一致するものだけを認める。数字による指定は受け付けない。
+    private static T? Name<T>(JsonElement root, string name)
+        where T : struct, Enum
+    {
+        if (!root.TryGetProperty(name, out var element) || element.ValueKind != JsonValueKind.String)
+        {
+            return null;
+        }
+
+        var text = element.GetString();
+        foreach (var value in Enum.GetValues<T>())
+        {
+            if (value.ToString() == text)
+            {
+                return value;
+            }
+        }
+
+        return null;
     }
 
     private static double? Number(JsonElement root, string name) =>
