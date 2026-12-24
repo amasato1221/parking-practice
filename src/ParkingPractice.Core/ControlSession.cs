@@ -22,6 +22,9 @@ public enum ControlState
 /// <param name="InputCount">受け取った操作の数。</param>
 /// <param name="LastInputAt">最後に操作が届いた時刻(ミリ秒)。</param>
 /// <param name="NetworkLatency">最後の操作が端末からPCへ届くまでの推定時間(ミリ秒)。</param>
+/// <param name="Throttle">アクセルの深さ。操作を受け付けていない間は0。</param>
+/// <param name="Brake">ブレーキの深さ。操作を受け付けていない間は1。</param>
+/// <param name="View">見る方向。</param>
 public readonly record struct ControlSnapshot(
     ControlState State,
     double WheelDegrees,
@@ -30,7 +33,20 @@ public readonly record struct ControlSnapshot(
     bool CanResume,
     long InputCount,
     double LastInputAt,
-    double? NetworkLatency);
+    double? NetworkLatency,
+    double Throttle,
+    double Brake,
+    ViewDirection View)
+{
+    /// <summary>運転の操作。</summary>
+    public DriveInput Drive => new(WheelDegrees, Throttle, Brake);
+}
+
+/// <summary>端末の画面へ知らせる車の状態。</summary>
+/// <param name="Gear">シフトの位置。</param>
+/// <param name="SpeedKmh">速さ(キロメートル毎時)。</param>
+/// <param name="Notice">運転者への知らせ。</param>
+public readonly record struct VehicleFeedback(Gear Gear, double SpeedKmh, Notice Notice);
 
 /// <summary>
 /// 端末から届く操作をまとめ、ハンドルの角度と接続の状態を管理する。
@@ -47,6 +63,7 @@ public sealed class ControlSession(Func<double> clock)
     private readonly OneEuroFilter _filter = new();
     private readonly ClockSynchronizer _clockSync = new();
     private readonly Dictionary<long, double> _pings = [];
+    private readonly Queue<ClientMessage> _commands = new();
     private ControlState _state = ControlState.Waiting;
     private double _wheel;
     private bool _reliable;
@@ -54,6 +71,10 @@ public sealed class ControlSession(Func<double> clock)
     private double _lastInputAt = double.NegativeInfinity;
     private double? _latency;
     private long _nextPingId;
+    private double _throttle;
+    private double _brake;
+    private ViewDirection _view;
+    private VehicleFeedback _feedback;
 
     /// <summary>いっぱいまで切るのに必要な傾き(感度)。</summary>
     public double FullLockTiltDegrees
@@ -72,6 +93,37 @@ public sealed class ControlSession(Func<double> clock)
             {
                 _steering.FullLockTiltDegrees = value;
             }
+        }
+    }
+
+    /// <summary>端末の画面へ知らせる車の状態。</summary>
+    public VehicleFeedback Feedback
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _feedback;
+            }
+        }
+
+        set
+        {
+            lock (_lock)
+            {
+                _feedback = value;
+            }
+        }
+    }
+
+    /// <summary>届いたシフトの切り替えとやり直しを、届いた順に取り出す。</summary>
+    public IReadOnlyList<ClientMessage> TakeCommands()
+    {
+        lock (_lock)
+        {
+            ClientMessage[] commands = [.. _commands];
+            _commands.Clear();
+            return commands;
         }
     }
 
@@ -98,6 +150,8 @@ public sealed class ControlSession(Func<double> clock)
             _reliable = false;
             _lastInputAt = double.NegativeInfinity;
             _latency = null;
+            _view = ViewDirection.Front;
+            _commands.Clear();
         }
     }
 
@@ -137,6 +191,9 @@ public sealed class ControlSession(Func<double> clock)
                 case ClientMessage.Resume when CanResume(now):
                     _state = ControlState.Active;
                     break;
+                case ClientMessage.Shift or ClientMessage.Restart when _state == ControlState.Active:
+                    _commands.Enqueue(message);
+                    break;
                 case ClientMessage.Pong pong when _pings.Remove(pong.Id, out var sentAt):
                     _clockSync.Add(sentAt, now, pong.DeviceTime);
                     break;
@@ -159,7 +216,10 @@ public sealed class ControlSession(Func<double> clock)
                 CanResume(now),
                 _inputCount,
                 _lastInputAt,
-                _latency);
+                _latency,
+                _state == ControlState.Active ? _throttle : 0,
+                _state == ControlState.Active ? _brake : 1,
+                _view);
         }
     }
 
@@ -167,6 +227,9 @@ public sealed class ControlSession(Func<double> clock)
     {
         _inputCount++;
         _lastInputAt = now;
+        _throttle = input.Throttle;
+        _brake = input.Brake;
+        _view = input.View;
         _latency = _clockSync.OffsetMilliseconds is { } offset ? now - (input.DeviceTime + offset) : null;
         if (_state == ControlState.Waiting)
         {

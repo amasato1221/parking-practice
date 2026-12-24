@@ -1,0 +1,10 @@
+{
+  "name": "普通車",
+  "length": 4.4,
+  "width": 1.7,
+  "height": 1.5,
+  "wheelbase": 2.6,
+  "rearOverhang": 0.9,
+  "track": 1.5,
+  "minTurningRadius": 5.2
+}

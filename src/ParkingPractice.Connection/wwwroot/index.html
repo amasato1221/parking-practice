@@ -16,16 +16,32 @@
       <li>iPhoneを横向きに、立てて持ちます。</li>
       <li>まっすぐに構えて「中央合わせ」を押します。</li>
     </ol>
-    <button id="start-button">開始</button>
+    <button id="start-button" class="primary">開始</button>
   </main>
   <main id="control" hidden>
-    <svg id="wheel" viewBox="-50 -50 100 100" aria-hidden="true">
-      <circle r="42" /><path d="M-42 0H42M0 0V42" /><circle r="9" class="hub" />
-    </svg>
-    <div class="buttons">
-      <button id="center">中央合わせ</button>
-      <button id="resume" hidden>再開</button>
+    <div id="brake" class="pedal"><span>ブレーキ</span></div>
+    <div class="center">
+      <p class="speed"><span id="speed">0</span> km/h</p>
+      <div class="row" role="group" aria-label="シフト">
+        <button data-gear="P" aria-pressed="true">P</button>
+        <button data-gear="R" aria-pressed="false">R</button>
+        <button data-gear="N" aria-pressed="false">N</button>
+        <button data-gear="D" aria-pressed="false">D</button>
+      </div>
+      <div class="row" role="group" aria-label="見る方向">
+        <button data-view="Left" aria-pressed="false">左</button>
+        <button data-view="Front" aria-pressed="true">前</button>
+        <button data-view="Right" aria-pressed="false">右</button>
+        <button data-view="Back" aria-pressed="false">後ろ</button>
+        <button data-view="Top" aria-pressed="false">真上</button>
+      </div>
+      <div class="row">
+        <button id="center" class="sub">中央合わせ</button>
+        <button id="restart" class="sub">やり直す</button>
+      </div>
+      <button id="resume" class="primary" hidden>再開</button>
     </div>
+    <div id="throttle" class="pedal"><span>アクセル</span></div>
   </main>
   <p id="status" role="status"></p>
 </body>

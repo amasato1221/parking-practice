@@ -96,14 +96,69 @@ test('傾きを送り、PCの状態を表示する', async (t) => {
   assert.equal(await rotation(), '90deg');
   await until(() => messages.some((m) => m.type === 'center'));
 
-  ws.send(JSON.stringify({ type: 'state', state: 'active', wheel: 45, reliable: true, canResume: false }));
-  await status('操作できます');
-  assert.equal(await page.evaluate(() => document.getElementById('wheel').style.transform), 'rotate(45deg)');
+  const state = { type: 'state', state: 'active', reliable: true, canResume: false, gear: 'R', speed: 4, notice: 'Contact' };
+  ws.send(JSON.stringify(state));
+  await status('当たりました');
+  assert.equal(await page.textContent('#speed'), '4');
+  assert.deepEqual(await page.locator('[data-gear][aria-pressed=true]').allTextContents(), ['R']);
+  assert.equal(await page.evaluate(() => document.getElementById('control').className), 'alert');
   assert.equal(await page.isVisible('#resume'), false);
-  ws.send(JSON.stringify({ type: 'state', state: 'paused', wheel: 45, reliable: true, canResume: true }));
+  ws.send(JSON.stringify({ ...state, state: 'paused', canResume: true }));
   await status('「再開」');
   await page.click('#resume');
   await until(() => messages.some((m) => m.type === 'resume'));
+});
+
+test('ペダル、シフト、見回し、やり直しを送る', async (t) => {
+  const { page, sockets, start } = await open(t);
+  await start();
+  await until(() => sockets.length === 1);
+  const { messages } = sockets[0];
+  /** 傾きを送らせ、いっしょに届く操作を読み取る。 */
+  const sent = async () => {
+    const count = messages.length;
+    await page.evaluate(() => window.tilt(0, -80));
+    await until(() => messages.slice(count).some((m) => m.type === 'input'));
+    const { throttle, brake, view } = messages.findLast((m) => m.type === 'input');
+    return [Math.round(throttle * 100) / 100, Math.round(brake * 100) / 100, view];
+  };
+  assert.deepEqual(await sent(), [0, 0, 'Front']);
+
+  const middle = async (selector) => {
+    const box = await page.locator(selector).boundingBox();
+    return [box.x + box.width / 2, box.y + box.height / 2];
+  };
+  const [x, y] = await middle('#brake');
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  assert.deepEqual(await sent(), [0, 0.2, 'Front']);
+  await page.mouse.move(x + 55, y); // 縦向きの画面を90度回しているので、右が「上」になる
+  assert.deepEqual(await sent(), [0, 0.6, 'Front']);
+  // 同じペダルの2本目の指は無視し、ブレーキを踏んだままシフトと見回しを押せる。
+  await page.evaluate(() => {
+    const press = (selector, type, pointerId) => document.querySelector(selector)
+      .dispatchEvent(new PointerEvent(type, { pointerId, bubbles: true, clientX: 0, clientY: 0 }));
+    press('#brake', 'pointerdown', 99);
+    press('#brake', 'pointermove', 99);
+    press('[data-gear=R]', 'pointerdown', 99);
+    press('[data-view=Left]', 'pointerdown', 99);
+  });
+  assert.deepEqual(await sent(), [0, 0.6, 'Left']);
+  assert.ok(messages.some((m) => m.type === 'shift' && m.gear === 'R'));
+  assert.deepEqual(await page.locator('[data-view][aria-pressed=true]').allTextContents(), ['左']);
+  await page.mouse.up();
+  assert.deepEqual(await sent(), [0, 0, 'Left']);
+
+  // 画面が横向きなら回していないので、画面の上がそのまま「上」になる。
+  await page.setViewportSize({ width: 844, height: 390 });
+  const [tx, ty] = await middle('#throttle');
+  await page.mouse.move(tx, ty);
+  await page.mouse.down();
+  await page.mouse.move(tx, ty - 55);
+  assert.deepEqual(await sent(), [0.6, 0, 'Left']);
+  await page.mouse.up();
+  await page.click('#restart');
+  await until(() => messages.some((m) => m.type === 'restart'));
 });
 
 test('切れたら、受け取った鍵で自動的につなぎ直す', async (t) => {

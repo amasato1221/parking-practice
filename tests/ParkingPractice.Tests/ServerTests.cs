@@ -134,10 +134,10 @@ public sealed class ServerTests : IAsyncLifetime
         var ping = await WaitAsync(socket, "ping");
         await SendAsync(socket, $$"""{"type":"pong","id":{{ping.GetProperty("id").GetInt64()}},"time":1}""");
         await SendAsync(socket, "これは読めない");
-        await SendAsync(socket, """{"type":"input","time":1,"beta":0,"gamma":-90}""");
+        await SendAsync(socket, """{"type":"input","time":1,"beta":0,"gamma":-90,"throttle":0,"brake":0,"view":"Front"}""");
         for (var i = 0; i < 40; i++)
         {
-            await SendAsync(socket, """{"type":"input","time":2,"beta":60,"gamma":-90}""");
+            await SendAsync(socket, """{"type":"input","time":2,"beta":60,"gamma":-90,"throttle":0,"brake":0,"view":"Front"}""");
             await Task.Delay(10);
         }
 
@@ -150,6 +150,15 @@ public sealed class ServerTests : IAsyncLifetime
         }
         while (state.GetProperty("wheel").GetDouble() <= 200);
         Assert.Equal("active", state.GetProperty("state").GetString());
+
+        _session.Feedback = new VehicleFeedback(Gear.R, -3.4, Notice.Contact);
+        do
+        {
+            state = await WaitAsync(socket, "state");
+        }
+        while (state.GetProperty("gear").GetString() != "R");
+        Assert.Equal(3, state.GetProperty("speed").GetDouble());
+        Assert.Equal("Contact", state.GetProperty("notice").GetString());
     }
 
     [Fact]
@@ -165,7 +174,7 @@ public sealed class ServerTests : IAsyncLifetime
             Assert.Equal(WebSocketCloseStatus.PolicyViolation, other.CloseStatus);
         }
 
-        await SendAsync(first, """{"type":"input","time":1,"beta":0,"gamma":-90}"""); // 最初の端末は使い続けられる
+        await SendAsync(first, """{"type":"input","time":1,"beta":0,"gamma":-90,"throttle":0,"brake":0,"view":"Front"}"""); // 最初の端末は使い続けられる
         await WaitAsync(first, "state");
     }
 
@@ -186,7 +195,7 @@ public sealed class ServerTests : IAsyncLifetime
         _server.RenewPairing(); // 誰もつながっていないとき
         using var socket = await ConnectAsync(_pairing.PairingToken);
         await WaitAsync(socket, "welcome");
-        await SendAsync(socket, """{"type":"input","time":1,"beta":0,"gamma":-90}""");
+        await SendAsync(socket, """{"type":"input","time":1,"beta":0,"gamma":-90,"throttle":0,"brake":0,"view":"Front"}""");
         await WaitUntilAsync(() => _session.GetSnapshot().State == ControlState.Active);
         _server.RenewPairing();
         await ExpectCloseAsync(socket);
@@ -213,7 +222,7 @@ public sealed class ServerTests : IAsyncLifetime
         using (var socket = await ConnectAsync(_pairing.PairingToken))
         {
             key = (await WaitAsync(socket, "welcome")).GetProperty("key").GetString()!;
-            await SendAsync(socket, """{"type":"input","time":1,"beta":0,"gamma":-90}""");
+            await SendAsync(socket, """{"type":"input","time":1,"beta":0,"gamma":-90,"throttle":0,"brake":0,"view":"Front"}""");
             await WaitUntilAsync(() => _session.GetSnapshot().State == ControlState.Active);
             socket.Abort();
         }
@@ -221,7 +230,7 @@ public sealed class ServerTests : IAsyncLifetime
         await WaitUntilAsync(() => _session.GetSnapshot().State == ControlState.Paused);
         using var again = await ConnectAsync(key);
         await WaitAsync(again, "welcome");
-        await SendAsync(again, """{"type":"input","time":1,"beta":0,"gamma":-90}""");
+        await SendAsync(again, """{"type":"input","time":1,"beta":0,"gamma":-90,"throttle":0,"brake":0,"view":"Front"}""");
         await SendAsync(again, """{"type":"resume"}""");
         await WaitUntilAsync(() => _session.GetSnapshot().State == ControlState.Active);
     }
