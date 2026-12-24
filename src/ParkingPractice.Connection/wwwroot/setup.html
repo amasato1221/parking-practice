@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>駐車練習ソフト 初回の準備</title>
+  <style>
+    body { max-width: 34em; margin: 0 auto; padding: 24px; font: 17px/1.7 system-ui, sans-serif; }
+    a.button { display: block; margin: 24px 0; padding: 16px; border-radius: 12px; background: #2f6fed; color: #fff; text-align: center; text-decoration: none; font-weight: 600; }
+    h1 { font-size: 22px; } h2 { font-size: 18px; } li { margin-bottom: 8px; }
+  </style>
+</head>
+<body>
+  <h1>初回の準備</h1>
+  <p>このPCと暗号化通信をするための証明書を、iPhoneに入れます。Safariで開いてください。</p>
+  <a class="button" href="/parking-practice.cer">証明書をダウンロード</a>
+  <ol>
+    <li>「許可」を押して、プロファイルをダウンロードします。</li>
+    <li>「設定」を開き、「ダウンロード済みのプロファイル」からインストールします。</li>
+    <li>「設定」の「一般」、「情報」、「証明書信頼設定」で、「Parking Practice Local CA」をオンにします。</li>
+    <li>PCの画面に戻り、「2. 接続」のQRコードを読み取ります。</li>
+  </ol>
+  <h2>元に戻すには</h2>
+  <p>「設定」の「一般」、「VPNとデバイス管理」で「Parking Practice Local CA」を選び、プロファイルを削除します。</p>
+  <p>この証明書が有効な相手は、家庭内のネットワークのアドレスだけに制限しています。</p>
+</body>
+</html>

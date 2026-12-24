@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <title>駐車練習ソフト 操作画面</title>
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <main id="start">
+    <h1>駐車練習ソフト</h1>
+    <ol>
+      <li>iPhoneの「画面縦向きのロック」をオンにします。</li>
+      <li>「開始」を押し、動作と方向へのアクセスを許可します。</li>
+      <li>iPhoneを横向きに、立てて持ちます。</li>
+      <li>まっすぐに構えて「中央合わせ」を押します。</li>
+    </ol>
+    <button id="start-button">開始</button>
+  </main>
+  <main id="control" hidden>
+    <svg id="wheel" viewBox="-50 -50 100 100" aria-hidden="true">
+      <circle r="42" /><path d="M-42 0H42M0 0V42" /><circle r="9" class="hub" />
+    </svg>
+    <div class="buttons">
+      <button id="center">中央合わせ</button>
+      <button id="resume" hidden>再開</button>
+    </div>
+  </main>
+  <p id="status" role="status"></p>
+</body>
+</html>
