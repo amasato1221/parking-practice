@@ -46,6 +46,9 @@ jobs:
     timeout-minutes: 30
     env:
       RELEASE: https://github.com/godotengine/godot/releases/download/4.8-stable
+      # ビルド用の常駐プロセスが出力をつかんだまま残り、書き出しが終わらなくなるのを防ぐ。
+      MSBUILDDISABLENODEREUSE: 1
+      UseSharedCompilation: false
     defaults:
       run:
         shell: bash
@@ -63,6 +66,7 @@ jobs:
           mkdir -p "$templates"
           7z e -y -bso0 -o"$templates" "$RUNNER_TEMP/templates.zip" 'templates/version.txt' 'templates/windows_*_x86_64*.exe'
       - name: 書き出し
+        timeout-minutes: 5
         run: |
           mkdir -p build/windows
           godot=$(ls "$RUNNER_TEMP"/godot/*/*_console.exe)
