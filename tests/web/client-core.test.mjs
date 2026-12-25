@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  chooseSecret, describeState, hasOrientation, pedalDepth, retryDelay, uiRotation,
+  chooseSecret, describeState, hasOrientation, pedalDepth, retryDelay, turnWheel, uiRotation,
 } from '../../src/ParkingPractice.Connection/wwwroot/client-core.js';
 
 test('姿勢の値がそろっているかの全4通り', () => {
@@ -40,6 +40,19 @@ test('指を滑らせた量でペダルの深さが変わる', () => {
   assert.equal(depth(100, 200, 90), 0.2); // 横への動きは無視する
   assert.equal(depth(500, 100, 90), 1); // 上限と下限
   assert.equal(depth(0, 100, 90), 0);
+});
+
+test('指でハンドルを回す', () => {
+  const center = { x: 100, y: 100 };
+  const turn = (degrees, from, to) =>
+    Math.round(turnWheel(degrees, center, { x: from[0], y: from[1] }, { x: to[0], y: to[1] }) * 1000) / 1000;
+  assert.equal(turn(0, [100, 0], [200, 100]), 90); // 上から右へ回すと、右に切れる
+  assert.equal(turn(10, [100, 0], [0, 100]), -80);
+  assert.equal(turn(170, [0, 110], [0, 90]), 181.421); // 真左をまたいでも飛ばない
+  assert.equal(turn(500, [100, 0], [200, 100]), 540); // 上限と下限
+  assert.equal(turn(-500, [100, 0], [0, 100]), -540);
+  assert.equal(turn(30, [110, 100], [200, 100]), 30); // 中心の近くは無視する
+  assert.equal(turn(30, [200, 100], [100, 110]), 30);
 });
 
 test('状態の表示', () => {

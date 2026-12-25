@@ -45,6 +45,26 @@ export function pedalDepth(start, point, rotation) {
   return Math.min(Math.max(depth, 0), 1);
 }
 
+/** ハンドルをいっぱいまで切ったときの角度。 */
+const MAX_WHEEL = 540;
+
+/** ハンドルの中心のすぐ近くでは、指のわずかな動きで大きく回るため無視する(画面の点)。 */
+const HUB_RADIUS = 20;
+
+/**
+ * 指でハンドルを回した後の角度(右が正)を求める。
+ * 中心から見た指の向きの変化だけを使うため、操作画面を回して表示していても変わらない。
+ */
+export function turnWheel(degrees, center, from, to) {
+  const a = { x: from.x - center.x, y: from.y - center.y };
+  const b = { x: to.x - center.x, y: to.y - center.y };
+  if (Math.min(Math.hypot(a.x, a.y), Math.hypot(b.x, b.y)) < HUB_RADIUS) {
+    return degrees;
+  }
+  const turned = Math.atan2(a.x * b.y - a.y * b.x, a.x * b.x + a.y * b.y) * (180 / Math.PI);
+  return Math.min(Math.max(degrees + turned, -MAX_WHEEL), MAX_WHEEL);
+}
+
 const notices = {
   Contact: '当たりました。反対の方向へ動かしてください',
   BrakeToShift: '止まってブレーキを踏みながら切り替えてください',

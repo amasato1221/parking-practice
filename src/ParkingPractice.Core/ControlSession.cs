@@ -17,7 +17,7 @@ public enum ControlState
 /// <param name="State">接続の状態。</param>
 /// <param name="WheelDegrees">ハンドルの角度(右が正)。</param>
 /// <param name="TiltDegrees">中央からの端末の傾き。</param>
-/// <param name="IsTiltReliable">端末が十分に立っているか。</param>
+/// <param name="IsTiltReliable">端末が十分に立っているか。指で回すときは、常に true。</param>
 /// <param name="CanResume">操作が再び届いていて、再開できるか。</param>
 /// <param name="InputCount">受け取った操作の数。</param>
 /// <param name="LastInputAt">最後に操作が届いた時刻(ミリ秒)。</param>
@@ -182,7 +182,12 @@ public sealed class ControlSession(Func<double> clock)
             switch (message)
             {
                 case ClientMessage.Input input:
-                    HandleInput(input, now);
+                    Hold(input.DeviceTime, input.Throttle, input.Brake, input.View, now);
+                    Tilt(input, now);
+                    break;
+                case ClientMessage.Wheel wheel:
+                    Hold(wheel.DeviceTime, wheel.Throttle, wheel.Brake, wheel.View, now);
+                    Turn(wheel.Degrees);
                     break;
                 case ClientMessage.Center:
                     _steering.Center();
@@ -224,19 +229,37 @@ public sealed class ControlSession(Func<double> clock)
         }
     }
 
-    private void HandleInput(ClientMessage.Input input, double now)
+    /// <summary>押し続けている操作を反映する。</summary>
+    private void Hold(double deviceTime, double throttle, double brake, ViewDirection view, double now)
     {
         _inputCount++;
         _lastInputAt = now;
-        _throttle = input.Throttle;
-        _brake = input.Brake;
-        _view = input.View;
-        _latency = _clockSync.OffsetMilliseconds is { } offset ? now - (input.DeviceTime + offset) : null;
+        _throttle = throttle;
+        _brake = brake;
+        _view = view;
+        _latency = _clockSync.OffsetMilliseconds is { } offset ? now - (deviceTime + offset) : null;
         if (_state == ControlState.Waiting)
         {
             _state = ControlState.Active;
         }
+    }
 
+    /// <summary>指で回したハンドルの角度を反映する。</summary>
+    private void Turn(double degrees)
+    {
+        // 傾きの操作に戻ったときは、そのときの持ち方を中央とする。
+        _steering.Reset();
+        _filter.Reset();
+        _reliable = true;
+        if (_state == ControlState.Active)
+        {
+            _wheel = degrees;
+        }
+    }
+
+    /// <summary>端末の傾きを、ハンドルに反映する。</summary>
+    private void Tilt(ClientMessage.Input input, double now)
+    {
         var tilt = TiltCalculator.Calculate(input.Beta, input.Gamma);
         _reliable = tilt.IsReliable;
         if (!tilt.IsReliable)

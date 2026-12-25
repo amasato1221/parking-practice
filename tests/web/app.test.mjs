@@ -62,6 +62,7 @@ async function open(t, { origin = 'https://phone.test', query = '?t=token', setu
     page,
     sockets,
     start: () => page.click('#start-button'),
+    startTouch: () => page.click('#start-touch'),
     status: (text) => page.waitForFunction(
       (expected) => document.getElementById('status').textContent.includes(expected), text),
   };
@@ -161,6 +162,52 @@ test('ペダル、シフト、見回し、やり直しを送る', async (t) => {
   await until(() => messages.some((m) => m.type === 'restart'));
 });
 
+test('傾けずに、指でハンドルを回して操作する', async (t) => {
+  const { page, sockets, startTouch } = await open(t);
+  await startTouch();
+  await until(() => sockets.length === 1);
+  const { messages } = sockets[0];
+  const latest = (degrees) => until(() => {
+    const last = messages.at(-1);
+    return last?.type === 'wheel' && Math.abs(last.degrees - degrees) < 0.5 && last.time > 0;
+  });
+  await latest(0);
+  const box = await page.locator('#wheel').boundingBox();
+  const at = (degrees) => {
+    const rad = (degrees * Math.PI) / 180;
+    return [box.x + box.width / 2 + 90 * Math.cos(rad), box.y + box.height / 2 + 90 * Math.sin(rad)];
+  };
+  await page.mouse.move(...at(0));
+  await page.mouse.down();
+  await page.mouse.move(...at(60));
+  // 2本目の指は無視する。
+  await page.evaluate(() => {
+    for (const type of ['pointerdown', 'pointermove']) {
+      document.getElementById('wheel').dispatchEvent(
+        new PointerEvent(type, { pointerId: 99, bubbles: true, clientX: 0, clientY: 0 }));
+    }
+  });
+  await page.mouse.move(...at(120));
+  await latest(120);
+  await page.mouse.up();
+  await page.mouse.move(...at(200)); // 離した後は回らず、角度を保つ
+  await latest(120);
+  await page.click('#center');
+  await latest(0);
+  assert.ok(messages.some((m) => m.type === 'center'));
+});
+
+test('二重に押しても、指で回す操作を1回だけ始める', async (t) => {
+  const { page, sockets } = await open(t);
+  await page.evaluate(() => {
+    document.getElementById('start-touch').click();
+    document.getElementById('start-touch').click();
+  });
+  await until(() => sockets.length === 1);
+  await page.waitForTimeout(200);
+  assert.equal(sockets.length, 1);
+});
+
 test('切れたら、受け取った鍵で自動的につなぎ直す', async (t) => {
   const { page, sockets, start, status } = await open(t, {
     onSocket: (ws, count) => {
@@ -217,6 +264,9 @@ for (const [name, setup] of [
     await status('許可されていません');
     assert.equal(sockets.length, 0);
     assert.equal(await page.isVisible('#start-button'), true);
+    await page.click('#start-touch'); // 傾きを使わずに始められる
+    await until(() => sockets.length === 1);
+    assert.equal(await page.isVisible('#wheel'), true);
   });
 }
 

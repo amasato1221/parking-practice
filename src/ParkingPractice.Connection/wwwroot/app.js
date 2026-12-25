@@ -1,4 +1,6 @@
-import { chooseSecret, describeState, hasOrientation, pedalDepth, retryDelay, uiRotation } from './client-core.js';
+import {
+  chooseSecret, describeState, hasOrientation, pedalDepth, retryDelay, turnWheel, uiRotation,
+} from './client-core.js';
 
 const $ = (id) => document.getElementById(id);
 const store = 'parking-practice';
@@ -7,6 +9,7 @@ let socket = null;
 let failures = 0;
 let latest = null;
 let started = false;
+let wheel = 0; // 指で回したハンドルの角度
 const held = { throttle: 0, brake: 0, view: 'Front' };
 
 function show(text) {
@@ -59,6 +62,35 @@ function setUpPedal(name) {
   pedal.addEventListener('lostpointercapture', () => {
     start = null;
     setPedal(name, 0);
+  });
+}
+
+function setWheel(degrees) {
+  wheel = degrees;
+  $('wheel').style.setProperty('--turn', `${degrees}deg`);
+}
+
+function setUpWheel() {
+  const element = $('wheel');
+  let last = null;
+  element.addEventListener('pointerdown', (event) => {
+    if (last === null) {
+      last = { id: event.pointerId, x: event.clientX, y: event.clientY };
+      element.setPointerCapture(event.pointerId);
+    }
+  });
+  element.addEventListener('pointermove', (event) => {
+    if (last?.id === event.pointerId) {
+      const box = element.getBoundingClientRect();
+      const center = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      const point = { id: event.pointerId, x: event.clientX, y: event.clientY };
+      setWheel(turnWheel(wheel, center, last, point));
+      last = point;
+    }
+  });
+  // 指を離しても、実車で手を止めたときと同じように、角度を保つ。
+  element.addEventListener('lostpointercapture', () => {
+    last = null;
   });
 }
 
@@ -124,36 +156,56 @@ async function keepScreenOn() {
   }
 }
 
+/** 傾きで操作を始める。 */
 async function start() {
   if (started) {
     return;
   }
   if (typeof DeviceOrientationEvent === 'undefined') {
-    show(window.isSecureContext ? 'この端末では傾きを使えません' : '暗号化通信ではないため、傾きを使えません');
+    show(`${window.isSecureContext ? 'この端末では' : '暗号化通信ではないため、'}傾きを使えません。「指で回して操作する」を押してください`);
     return;
   }
   // iPhoneでは、ボタンを押した直後にだけ許可を求められる。
   if (typeof DeviceOrientationEvent.requestPermission === 'function') {
     const permission = await DeviceOrientationEvent.requestPermission().catch(() => 'denied');
     if (permission !== 'granted') {
-      show('傾きの利用が許可されていません。Safariを完全に終了してから開き直してください');
+      show('傾きの利用が許可されていません。「指で回して操作する」を押すか、Safariを完全に終了してから開き直してください');
       return;
     }
   }
-  started = true;
-  $('start').hidden = true;
-  $('control').hidden = false;
   window.addEventListener('deviceorientation', onOrientation);
   setTimeout(() => {
     if (latest === null) {
       show('傾きの値が届きません。この端末では使えない可能性があります');
     }
   }, 2000);
+  await open();
+}
+
+/** 傾きを使わず、画面のハンドルを指で回して操作を始める。 */
+async function startTouch() {
+  if (started) {
+    return;
+  }
+  $('wheel').hidden = false;
+  $('control').classList.add('touch');
+  // 指が止まっている間も、つながっていることをPCに伝え続ける。
+  setInterval(() => send({ type: 'wheel', time: performance.now(), degrees: wheel, ...held }), 1000 / 60);
+  await open();
+}
+
+/** 操作画面に切り替えて、PCにつなぐ。 */
+async function open() {
+  started = true;
+  $('start').hidden = true;
+  $('control').hidden = false;
+  show('');
   await keepScreenOn();
   connect();
 }
 
 $('start-button').addEventListener('click', start);
+$('start-touch').addEventListener('click', startTouch);
 
 /** 別の指がペダルを押している間も反応するボタンにする。iPhoneでは、その間 click が届かない。 */
 function onPress(button, action) {
@@ -162,6 +214,7 @@ function onPress(button, action) {
 
 onPress($('center'), () => {
   rotateScreen();
+  setWheel(0);
   send({ type: 'center' });
 });
 onPress($('resume'), () => send({ type: 'resume' }));
@@ -174,6 +227,7 @@ for (const button of document.querySelectorAll('[data-view]')) {
 }
 setUpPedal('throttle');
 setUpPedal('brake');
+setUpWheel();
 document.addEventListener('visibilitychange', () => {
   // 画面を離れると点灯の維持が解除されるため、戻ったときに頼み直す。
   if (started && document.visibilityState === 'visible') {
