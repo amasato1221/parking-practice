@@ -46,7 +46,8 @@ public readonly record struct ControlSnapshot(
 /// <param name="Gear">シフトの位置。</param>
 /// <param name="SpeedKmh">速さ(キロメートル毎時)。</param>
 /// <param name="Notice">運転者への知らせ。</param>
-public readonly record struct VehicleFeedback(Gear Gear, double SpeedKmh, Notice Notice);
+/// <param name="Score">駐車が終わったときの合計点。終わっていなければ null。</param>
+public readonly record struct VehicleFeedback(Gear Gear, double SpeedKmh, Notice Notice, int? Score = null);
 
 /// <summary>
 /// 端末から届く操作をまとめ、ハンドルの角度と接続の状態を管理する。

@@ -1,0 +1,10 @@
+{
+  "name": "軽自動車",
+  "length": 3.4,
+  "width": 1.48,
+  "height": 1.65,
+  "wheelbase": 2.5,
+  "rearOverhang": 0.35,
+  "track": 1.3,
+  "minTurningRadius": 4.5
+}

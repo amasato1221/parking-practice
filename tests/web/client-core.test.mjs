@@ -55,12 +55,12 @@ test('状態の表示', () => {
 });
 
 test('運転中の知らせ', () => {
-  const view = (notice) => describeState({ state: 'active', reliable: true, canResume: false, notice });
+  const view = (notice) => describeState({ state: 'active', reliable: true, canResume: false, notice, score: 85 });
   assert.match(view('Contact').text, /当たりました/);
   assert.equal(view('Contact').alert, true);
   assert.match(view('BrakeToShift').text, /ブレーキ/);
   assert.equal(view('BrakeToShift').alert, false);
   assert.match(view('OutsideSlot').text, /収まっていません/);
   assert.match(view('WrongDirection').text, /逆/);
-  assert.match(view('Completed').text, /駐車できました/);
+  assert.match(view('Completed').text, /駐車できました。85点/);
 });

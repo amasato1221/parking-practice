@@ -9,9 +9,6 @@ public partial class CarModel : Node3D
     /// <summary>窓の下端の高さ。</summary>
     protected const float Belt = 0.92f;
 
-    /// <summary>屋根の下面の高さ。</summary>
-    protected const float RoofHeight = 1.44f;
-
     private const float WheelRadius = 0.3f;
     private readonly Node3D[] _frontWheels = [new(), new()];
 
@@ -22,6 +19,11 @@ public partial class CarModel : Node3D
         Front = (float)(spec.Length - spec.RearOverhang);
         Rear = (float)-spec.RearOverhang;
         HalfWidth = (float)spec.Width / 2;
+        Cowl = Front - (0.262f * (float)spec.Length);
+        RoofHeight = (float)spec.Height - 0.06f;
+        RoofFront = Cowl - (0.18f * (float)spec.Length);
+        RoofRear = Rear + (spec.Length > 4 ? 0.4f : 0.15f);
+        WidthScale = HalfWidth / 0.85f;
         Body = Shapes.Paint(color, 0.35f, 0.3f);
     }
 
@@ -36,6 +38,21 @@ public partial class CarModel : Node3D
 
     /// <summary>車幅の半分。</summary>
     protected float HalfWidth { get; }
+
+    /// <summary>ボンネットの後端(フロントガラスの下端)の位置。</summary>
+    protected float Cowl { get; }
+
+    /// <summary>屋根の下面の高さ。</summary>
+    protected float RoofHeight { get; }
+
+    /// <summary>屋根の前端の位置。</summary>
+    protected float RoofFront { get; }
+
+    /// <summary>屋根の後端の位置。</summary>
+    protected float RoofRear { get; }
+
+    /// <summary>普通車の幅を1とした、部品の左右の位置の比率。</summary>
+    protected float WidthScale { get; }
 
     /// <summary>車体の塗装。</summary>
     protected Material Body { get; }
@@ -73,31 +90,32 @@ public partial class CarModel : Node3D
             new Vector2(Front, 0.28f),
             new Vector2(Front, 0.68f),
             new Vector2(Front - 0.25f, 0.82f),
-            new Vector2(Front - 1.15f, Belt),
+            new Vector2(Cowl, Belt),
             new Vector2(Rear, Belt));
         this.AddProfile(
             glass,
-            1.42f,
+            1.42f * WidthScale,
             new Vector2(Rear + 0.08f, Belt),
-            new Vector2(Front - 1.15f, Belt),
-            new Vector2(Front - 1.95f, RoofHeight),
-            new Vector2(Rear + 0.4f, RoofHeight));
+            new Vector2(Cowl, Belt),
+            new Vector2(RoofFront, RoofHeight),
+            new Vector2(RoofRear, RoofHeight));
         BuildFrame(Body);
     }
 
     /// <summary>屋根と窓枠を作る。</summary>
     protected void BuildFrame(Material pillar)
     {
-        var roofFront = Front - 1.95f;
-        var roofRear = Rear + 0.4f;
         this.AddBox(
-            Body, new Vector3(0, RoofHeight + 0.03f, -(roofFront + roofRear) / 2), new Vector3(1.32f, 0.06f, roofFront - roofRear));
-        foreach (var side in (int[])[-1, 1])
+            Body,
+            new Vector3(0, RoofHeight + 0.03f, -(RoofFront + RoofRear) / 2),
+            new Vector3(1.32f * WidthScale, 0.06f, RoofFront - RoofRear));
+        var middle = Cowl - 1.55f;
+        foreach (var side in (float[])[-WidthScale, WidthScale])
         {
-            Bar(new Vector3(side * 0.76f, Belt, -(Front - 1.15f)), new Vector3(side * 0.63f, RoofHeight, -roofFront), 0.07f);
-            Bar(new Vector3(side * 0.78f, Belt, -0.8f), new Vector3(side * 0.64f, RoofHeight, -0.75f), 0.09f);
-            Bar(new Vector3(side * 0.76f, Belt, -Rear - 0.06f), new Vector3(side * 0.63f, RoofHeight, -roofRear), 0.13f);
-            Bar(new Vector3(side * 0.63f, RoofHeight, -roofFront), new Vector3(side * 0.63f, RoofHeight, -roofRear), 0.07f);
+            Bar(new Vector3(side * 0.76f, Belt, -Cowl), new Vector3(side * 0.63f, RoofHeight, -RoofFront), 0.07f);
+            Bar(new Vector3(side * 0.78f, Belt, -middle), new Vector3(side * 0.64f, RoofHeight, -middle), 0.09f);
+            Bar(new Vector3(side * 0.76f, Belt, -Rear - 0.06f), new Vector3(side * 0.63f, RoofHeight, -RoofRear), 0.13f);
+            Bar(new Vector3(side * 0.63f, RoofHeight, -RoofFront), new Vector3(side * 0.63f, RoofHeight, -RoofRear), 0.07f);
         }
 
         void Bar(Vector3 from, Vector3 to, float width) => this.AddBar(pillar, from, to, 0.05f, width);

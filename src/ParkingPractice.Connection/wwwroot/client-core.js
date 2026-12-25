@@ -50,7 +50,6 @@ const notices = {
   BrakeToShift: '止まってブレーキを踏みながら切り替えてください',
   OutsideSlot: '枠に収まっていません。ブレーキを踏んで切り替え、動かし直してください',
   WrongDirection: '前後の向きが逆です。後ろ向きに入れてください',
-  Completed: '駐車できました。「やり直す」でもう一度練習できます',
 };
 
 /** PCから届いた状態を、画面に出す文とボタンに変える。 */
@@ -62,6 +61,9 @@ export function describeState(message) {
   }
   if (message.state !== 'active') {
     return { text: '準備しています', resume: false, alert: false };
+  }
+  if (message.notice === 'Completed') {
+    return { text: `駐車できました。${message.score}点です。「やり直す」でもう一度練習できます`, resume: false, alert: false };
   }
   const text = notices[message.notice];
   if (text) {
