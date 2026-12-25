@@ -22,12 +22,9 @@ public enum Notice
     Completed,
 }
 
-/// <summary>バック駐車の1回の練習。車を動かし、接触と終了を判定する。</summary>
+/// <summary>1回の練習。車を動かし、接触と終了を判定する。</summary>
 public sealed class Practice(VehicleSpec spec, ParkingLot lot)
 {
-    /// <summary>課題の名前。</summary>
-    public const string TaskName = "バック駐車";
-
     /// <summary>計算の刻み。描画の速さが変わっても、車の動きが変わらないようにする。</summary>
     public const double StepSeconds = 1.0 / 120;
 
@@ -37,6 +34,9 @@ public sealed class Practice(VehicleSpec spec, ParkingLot lot)
     /// <summary>前進と後退が切り替わったとみなす移動量。わずかな動きは数えない。</summary>
     private const double TurnDistance = 0.1;
 
+    /// <summary>走行を記録する間隔(秒)。</summary>
+    private const double TrackInterval = 0.1;
+
     private const double NoticeSeconds = 2;
 
     // 長く止まった後に、まとめて計算して車が飛ぶのを防ぐ。
@@ -45,12 +45,19 @@ public sealed class Practice(VehicleSpec spec, ParkingLot lot)
     private double _remainder;
     private double _refusedFor;
     private double _moved;
+    private double _wheel;
     private int _direction;
     private int _directionChanges;
-    private VehicleSpec _spec = spec;
+    private readonly List<TrackPoint> _track = [];
 
     /// <summary>車の寸法。</summary>
-    public VehicleSpec Spec => _spec;
+    public VehicleSpec Spec { get; private set; } = spec;
+
+    /// <summary>駐車場。</summary>
+    public ParkingLot Lot { get; private set; } = lot;
+
+    /// <summary>走行の記録。</summary>
+    public IReadOnlyList<TrackPoint> Track => _track;
 
     /// <summary>手順の案内。</summary>
     public ParkingGuide Guide { get; private set; } = new(spec, lot);
@@ -60,9 +67,6 @@ public sealed class Practice(VehicleSpec spec, ParkingLot lot)
 
     /// <summary>画面に描く位置。計算の刻みに満たない時間の分も進め、動きを滑らかに見せる。</summary>
     public Pose DisplayPose => Vehicle.Predict(_remainder);
-
-    /// <summary>駐車場。</summary>
-    public ParkingLot Lot => lot;
 
     /// <summary>後退を始めたか。</summary>
     public bool HasReversed { get; private set; }
@@ -105,7 +109,7 @@ public sealed class Practice(VehicleSpec spec, ParkingLot lot)
                 return Notice.None;
             }
 
-            return lot.Slot.Contains(Vehicle.Body) ? Notice.WrongDirection : Notice.OutsideSlot;
+            return Lot.Slot.Contains(Vehicle.Body) ? Notice.WrongDirection : Notice.OutsideSlot;
         }
     }
 
@@ -115,11 +119,11 @@ public sealed class Practice(VehicleSpec spec, ParkingLot lot)
         get
         {
             var body = Vehicle.Body;
-            var offset = body.Center - lot.Slot.Center;
-            var angle = Math.IEEERemainder(body.Heading - lot.Slot.Heading, 2 * Math.PI) * 180 / Math.PI;
+            var offset = body.Center - Lot.Slot.Center;
+            var angle = Math.IEEERemainder(body.Heading - Lot.Slot.Heading, 2 * Math.PI) * 180 / Math.PI;
             return new ParkingResult(
-                offset.Dot(lot.Slot.Right),
-                offset.Dot(lot.Slot.Forward),
+                offset.Dot(Lot.Slot.Right),
+                offset.Dot(Lot.Slot.Forward),
                 angle,
                 _directionChanges,
                 ElapsedSeconds,
@@ -130,18 +134,20 @@ public sealed class Practice(VehicleSpec spec, ParkingLot lot)
     /// <summary>終了したときの合計点。終わっていなければ null。</summary>
     public int? Score { get; private set; }
 
-    /// <summary>車種を変えて、最初の位置からやり直す。</summary>
-    public void SelectVehicle(VehicleSpec vehicle)
+    /// <summary>車種や駐車場を変えて、最初の位置からやり直す。</summary>
+    public void Configure(VehicleSpec vehicle, ParkingLot parkingLot)
     {
-        _spec = vehicle;
-        Guide = new ParkingGuide(vehicle, lot);
+        Spec = vehicle;
+        Lot = parkingLot;
+        Guide = new ParkingGuide(vehicle, parkingLot);
         Restart();
     }
 
     /// <summary>最初の位置からやり直す。</summary>
     public void Restart()
     {
-        Vehicle = new Vehicle(_spec, lot.Start);
+        Vehicle = new Vehicle(Spec, Lot.Start);
+        _track.Clear();
         _moved = 0;
         _direction = 0;
         _directionChanges = 0;
@@ -171,11 +177,12 @@ public sealed class Practice(VehicleSpec spec, ParkingLot lot)
 
         _refusedFor = 0;
         var body = Vehicle.Body;
-        if (gear == Gear.P && lot.Slot.Contains(body) && body.Forward.Dot(lot.Slot.Forward) > 0)
+        if (gear == Gear.P && Lot.Slot.Contains(body) && body.Forward.Dot(Lot.Slot.Forward) > 0)
         {
             Vehicle.Stop();
             IsCompleted = true;
             Score = Scoring.Total(Result);
+            AddTrackPoint(_wheel);
         }
     }
 
@@ -202,6 +209,7 @@ public sealed class Practice(VehicleSpec spec, ParkingLot lot)
         if (Vehicle.Gear != Gear.P || ElapsedSeconds > 0)
         {
             ElapsedSeconds += StepSeconds;
+            Record(input.WheelDegrees);
         }
 
         var next = Vehicle.Plan(input, StepSeconds);
@@ -218,7 +226,20 @@ public sealed class Practice(VehicleSpec spec, ParkingLot lot)
         IsInContact = IsInContact && Hits(Vehicle.Body.Expand(ContactClearance));
     }
 
-    /// <summary>前進と後退の切り替わりを数える。最初の後退までは、手順のうちなので数えない。</summary>
+    /// <summary>一定の間隔で、走行を記録する。</summary>
+    private void Record(double wheelDegrees)
+    {
+        _wheel = wheelDegrees;
+        if (_track.Count == 0 || ElapsedSeconds - _track[^1].Seconds >= TrackInterval)
+        {
+            AddTrackPoint(wheelDegrees);
+        }
+    }
+
+    private void AddTrackPoint(double wheelDegrees) =>
+        _track.Add(new TrackPoint(ElapsedSeconds, Vehicle.Pose, wheelDegrees, Vehicle.Gear));
+
+    /// <summary>前進と後退の切り替わりを数える。後ろ向きに入れる課題では、最初の後退までは手順のうちなので数えない。</summary>
     private void CountTurns(double distance)
     {
         // 今の向きと逆へ動いた分だけをためる。
@@ -228,11 +249,12 @@ public sealed class Practice(VehicleSpec spec, ParkingLot lot)
             return;
         }
 
-        _directionChanges += HasReversed ? 1 : 0;
+        var isExtra = Lot.Task == ParkingTask.Forward ? _direction != 0 : HasReversed;
+        _directionChanges += isExtra ? 1 : 0;
         _direction = Math.Sign(_moved);
         HasReversed |= _direction < 0;
         _moved = 0;
     }
 
-    private bool Hits(Box body) => lot.Obstacles.Any(o => o.Box.Intersects(body));
+    private bool Hits(Box body) => Lot.Obstacles.Any(o => o.Box.Intersects(body));
 }

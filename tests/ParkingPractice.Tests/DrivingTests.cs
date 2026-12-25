@@ -160,14 +160,44 @@ public class DrivingTests
         Assert.True(vehicle.TryShift(vehicle.Gear, 0)); // 同じ位置なら、いつでも成功する
     }
 
-    [Fact]
-    public void 開始位置では何にも当たらず枠の外にいる()
+    [Theory]
+    [MemberData(nameof(GuideTests.AllCombinations), MemberType = typeof(GuideTests))]
+    public void 開始位置では何にも当たらず枠の外にいる(ParkingTask task, Difficulty difficulty, bool isKei)
     {
-        var lot = ParkingLot.CreateReverse(Spec);
-        var body = new Vehicle(Spec, lot.Start).Body;
+        var lot = ParkingLot.Create(task, difficulty, Spec);
+        var body = new Vehicle(isKei ? VehicleSpec.LoadKei() : Spec, lot.Start).Body;
+        Assert.Equal((task, difficulty), (lot.Task, lot.Difficulty));
         Assert.DoesNotContain(lot.Obstacles, o => o.Box.Intersects(body));
         Assert.False(lot.Slot.Contains(body));
         Assert.DoesNotContain(lot.Obstacles, o => o.Box.Intersects(lot.Slot));
+    }
+
+    [Theory]
+    [InlineData(ParkingTask.Reverse, Difficulty.Easy, 5, 2.8, 7, 0)]
+    [InlineData(ParkingTask.Reverse, Difficulty.Normal, 5, 2.5, 6, 2)]
+    [InlineData(ParkingTask.Reverse, Difficulty.Hard, 5, 2.3, 5.5, 2)]
+    [InlineData(ParkingTask.Forward, Difficulty.Normal, 5, 2.5, 6, 2)]
+    [InlineData(ParkingTask.Parallel, Difficulty.Easy, 7.5, 2.5, 7, 0)]
+    [InlineData(ParkingTask.Parallel, Difficulty.Normal, 7, 2.5, 6, 2)]
+    [InlineData(ParkingTask.Parallel, Difficulty.Hard, 6, 2.3, 5.5, 2)]
+    public void 難しさで広さと隣の車が変わる(
+        ParkingTask task, Difficulty difficulty, double length, double width, double aisle, int neighbors)
+    {
+        var lot = ParkingLot.Create(task, difficulty, Spec);
+        Assert.Equal(task == ParkingTask.Parallel ? 3 : 11, lot.Slots.Count);
+        Assert.Equal((length, width, aisle), (lot.Slot.Length, lot.Slot.Width, lot.AisleWidth));
+        Assert.Equal(neighbors, lot.Obstacles.Count(o =>
+            o.Kind == ObstacleKind.Car
+            && (o.Box.Center - lot.Slot.Center).Dot(o.Box.Center - lot.Slot.Center) < 64
+            && (task == ParkingTask.Parallel || Math.Abs(o.Box.Center.X) < 1.5 * width)));
+        Assert.Equal(task == ParkingTask.Parallel, lot.Obstacles.Any(o => o.Kind == ObstacleKind.Curb));
+    }
+
+    [Fact]
+    public void 課題と難しさの名前()
+    {
+        Assert.Equal(["バック駐車", "前向き駐車", "縦列駐車"], Enum.GetValues<ParkingTask>().Select(ParkingLot.NameOf));
+        Assert.Equal(["やさしい", "ふつう", "むずかしい"], Enum.GetValues<Difficulty>().Select(ParkingLot.NameOf));
     }
 
     [Fact]
@@ -241,7 +271,7 @@ public class DrivingTests
     {
         // 前後の余裕が同じになる位置に、後輪の軸を置く。
         var offset = ((Spec.Length / 2) - Spec.RearOverhang) * (facing ? 1 : -1);
-        var lot = ParkingLot.CreateReverse(Spec);
+        var lot = ParkingLot.Create(ParkingTask.Reverse, Difficulty.Normal, Spec);
         var start = new Pose(lot.Slot.Center + new Point(inside ? 0 : 0.6, -offset), facing ? 0 : Math.PI);
         var practice = new Practice(Spec, lot with { Start = start, Obstacles = [] });
         practice.Shift(Gear.N, 1);
@@ -407,7 +437,7 @@ public class DrivingTests
         practice.Shift(Gear.P, 1);
     }
 
-    private static Practice NewPractice() => new(Spec, ParkingLot.CreateReverse(Spec));
+    private static Practice NewPractice() => new(Spec, ParkingLot.Create(ParkingTask.Reverse, Difficulty.Normal, Spec));
 
     private static Vehicle Rolling(Gear gear)
     {

@@ -8,6 +8,7 @@ public partial class LotModel(ParkingLot lot, VehicleSpec spec) : Node3D
 {
     private const float LineWidth = 0.12f;
     private const float WallHeight = 1.3f;
+    private const float CurbHeight = 0.15f;
     private static readonly string[] Colors = ["#d9dbdd", "#5b6168", "#8c2f2b", "#e8e4da", "#3c4b3f"];
 
     /// <inheritdoc/>
@@ -26,16 +27,17 @@ public partial class LotModel(ParkingLot lot, VehicleSpec spec) : Node3D
         var target = Shapes.Paint("#2f6fed");
         target.Transparency = BaseMaterial3D.TransparencyEnum.Alpha;
         target.AlbedoColor = target.AlbedoColor with { A = 0.45f };
-        AddFlat(target, lot.Slot.Center, lot.Slot.Width - LineWidth, lot.Slot.Length, 0.004f);
+        AddFlat(target, lot.Slot with { Width = lot.Slot.Width - LineWidth }, 0.004f);
 
         var wall = Shapes.Paint("#b9b6ae");
         var index = 0;
         foreach (var obstacle in lot.Obstacles)
         {
-            if (obstacle.Kind == ObstacleKind.Wall)
+            if (obstacle.Kind != ObstacleKind.Car)
             {
-                var size = new Vector3((float)obstacle.Box.Width, WallHeight, (float)obstacle.Box.Length);
-                var box = this.AddBox(wall, obstacle.Box.Center.ToWorld(WallHeight / 2), size);
+                var height = obstacle.Kind == ObstacleKind.Wall ? WallHeight : CurbHeight;
+                var size = new Vector3((float)obstacle.Box.Width, height, (float)obstacle.Box.Length);
+                var box = this.AddBox(wall, obstacle.Box.Center.ToWorld(height / 2), size);
 
                 // 遠くの壁の影は、ミラーの中で境目が粗く見えるため落とさない。
                 box.CastShadow = GeometryInstance3D.ShadowCastingSetting.Off;
@@ -109,17 +111,25 @@ public partial class LotModel(ParkingLot lot, VehicleSpec spec) : Node3D
     {
         foreach (var side in (int[])[-1, 1])
         {
-            AddFlat(material, slot.Center + (slot.Right * (side * slot.Width / 2)), LineWidth, slot.Length, 0.006f);
+            AddFlat(material, slot with { Center = slot.Center + (slot.Right * (side * slot.Width / 2)), Width = LineWidth }, 0.006f);
         }
 
-        AddFlat(material, slot.Center - (slot.Forward * (slot.Length / 2)), slot.Width, LineWidth, 0.006f);
+        // 直角の枠は、通路側を空ける。
+        foreach (var end in (int[])(lot.Task == ParkingTask.Parallel ? [-1, 1] : [-1]))
+        {
+            AddFlat(material, slot with { Center = slot.Center + (slot.Forward * (end * slot.Length / 2)), Length = LineWidth }, 0.006f);
+        }
     }
 
-    private void AddFlat(Material material, Core.Point center, double width, double length, float height) =>
-        AddChild(new MeshInstance3D
+    private void AddFlat(Material material, Box area, float height)
+    {
+        var flat = new MeshInstance3D
         {
-            Mesh = new PlaneMesh { Size = new Vector2((float)width, (float)length), Material = material },
-            Position = center.ToWorld(height),
+            Mesh = new PlaneMesh { Size = new Vector2((float)area.Width, (float)area.Length), Material = material },
             CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
-        });
+        };
+        flat.Place(area.Center, area.Heading);
+        flat.Position += new Vector3(0, height, 0);
+        AddChild(flat);
+    }
 }

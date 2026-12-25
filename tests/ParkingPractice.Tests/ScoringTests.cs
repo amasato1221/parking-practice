@@ -68,7 +68,7 @@ public sealed class ScoringTests : IDisposable
     [Fact]
     public void 切り返しは最初の後退より後だけを数える()
     {
-        var practice = new Practice(VehicleSpec.LoadStandard(), ParkingLot.CreateReverse(VehicleSpec.LoadStandard()));
+        var practice = new Practice(VehicleSpec.LoadStandard(), ParkingLot.Create(ParkingTask.Reverse, Difficulty.Normal, VehicleSpec.LoadStandard()));
         void Go(Gear gear, double seconds)
         {
             Advance(practice, 1, 1);
@@ -95,16 +95,44 @@ public sealed class ScoringTests : IDisposable
     }
 
     [Fact]
+    public void 前向き駐車では後退するたびに切り返しと数える()
+    {
+        var spec = VehicleSpec.LoadStandard();
+        var practice = new Practice(spec, ParkingLot.Create(ParkingTask.Forward, Difficulty.Normal, spec));
+        int[] expected = [0, 1, 2];
+        foreach (var (gear, count) in new[] { Gear.D, Gear.R, Gear.D }.Zip(expected))
+        {
+            Advance(practice, 1, 1);
+            practice.Shift(gear, 1);
+            Advance(practice, 0, 2);
+            Assert.Equal(count, practice.Result.ExtraTurns);
+        }
+    }
+
+    [Fact]
+    public void 難しさのない前の版の記録はふつうとして読む()
+    {
+        var old = """
+            [{"at":"2026-12-25T16:00:00+09:00","task":"バック駐車","vehicle":"普通車","guided":true,"score":80,
+              "result":{"lateral":0,"longitudinal":0,"angleDegrees":0,"extraTurns":0,"seconds":40,"contacts":0}}]
+            """;
+        File.WriteAllText(FilePath, old);
+        var store = new RecordStore(FilePath);
+        Assert.Null(store.BrokenFile);
+        Assert.Equal([Record(80)], store.Records);
+    }
+
+    [Fact]
     public void 車種を変えると最初からやり直す()
     {
         var kei = VehicleSpec.LoadKei();
         Assert.Equal(
             new VehicleSpec("軽自動車", 3.4, 1.48, 1.65, 2.5, 0.35, 1.3, 4.5), kei);
-        var practice = new Practice(VehicleSpec.LoadStandard(), ParkingLot.CreateReverse(VehicleSpec.LoadStandard()));
+        var practice = new Practice(VehicleSpec.LoadStandard(), ParkingLot.Create(ParkingTask.Reverse, Difficulty.Normal, VehicleSpec.LoadStandard()));
         var stop = practice.Guide.StopPose;
         practice.Shift(Gear.D, 1);
         Advance(practice, 0, 2);
-        practice.SelectVehicle(kei);
+        practice.Configure(kei, practice.Lot);
         Assert.Equal((kei, practice.Lot.Start, 0.0), (practice.Spec, practice.Vehicle.Pose, practice.ElapsedSeconds));
         Assert.Equal(3.4, practice.Vehicle.Body.Length);
         Assert.True(practice.Guide.StopPose.RearAxle.X < stop.RearAxle.X); // 小回りが利く分、手前で止まる
@@ -132,6 +160,7 @@ public sealed class ScoringTests : IDisposable
     [InlineData("""[{"vehicle":"普通車","result":{}}]""")]
     [InlineData("""[{"task":"バック駐車","result":{}}]""")]
     [InlineData("""[{"task":"バック駐車","vehicle":"普通車"}]""")]
+    [InlineData("""[{"task":"バック駐車","vehicle":"普通車","result":{},"difficulty":null}]""")]
     public void 壊れた記録は消さずに残して新しく始める(string content)
     {
         File.WriteAllText(FilePath, content);
@@ -151,7 +180,7 @@ public sealed class ScoringTests : IDisposable
     }
 
     private static PracticeRecord Record(int score) => new(
-        new DateTimeOffset(2026, 12, 25, 16, 0, 0, TimeSpan.FromHours(9)), Practice.TaskName, "普通車", true, score, Perfect);
+        new DateTimeOffset(2026, 12, 25, 16, 0, 0, TimeSpan.FromHours(9)), "バック駐車", "普通車", true, score, Perfect);
 
     private static void Advance(Practice practice, double brake, double seconds)
     {

@@ -3,7 +3,7 @@ using ParkingPractice.Core;
 
 namespace ParkingPractice.App;
 
-/// <summary>後退を始める前に止まる位置を、車体の大きさの枠で路面に示す。</summary>
+/// <summary>ハンドルを切る前に止まる位置を、車体の大きさの枠で路面に示す。</summary>
 public partial class StopMarker : Node3D
 {
     private const float LineWidth = 0.1f;
