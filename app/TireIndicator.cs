@@ -7,7 +7,9 @@ public partial class TireIndicator : Control
 {
     private static readonly Vector2 BodySize = new(26, 56);
     private static readonly Vector2 TireSize = new(8, 16);
+    private static readonly Color TargetColor = new("#5fe08a");
     private float _angle;
+    private float? _target;
 
     /// <summary>表示を作る。</summary>
     public TireIndicator()
@@ -26,6 +28,12 @@ public partial class TireIndicator : Control
         }
     }
 
+    /// <summary>案内する前輪の切れ角(ラジアン)。案内がなければ null。</summary>
+    public double? TargetAngle
+    {
+        set => _target = (float?)value;
+    }
+
     /// <inheritdoc/>
     public override void _Draw()
     {
@@ -36,6 +44,12 @@ public partial class TireIndicator : Control
         {
             DrawTire(center + new Vector2(side * 14, 17), 0, Colors.White);
             DrawTire(center + new Vector2(side * 14, -17), _angle, new Color("#f2bf1a"));
+            if (_target is { } target)
+            {
+                // 目標の向きは、タイヤを貫く線で示す。
+                DrawSetTransform(center + new Vector2(side * 14, -17), target);
+                DrawLine(new Vector2(0, -15), new Vector2(0, 15), TargetColor, 2, true);
+            }
         }
 
         DrawSetTransform(Vector2.Zero);

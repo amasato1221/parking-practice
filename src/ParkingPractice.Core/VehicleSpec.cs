@@ -32,9 +32,14 @@ public sealed record VehicleSpec(
     }
 
     /// <summary>普通車の寸法を、付属の設定ファイルから読み取る。</summary>
-    public static VehicleSpec LoadStandard()
+    public static VehicleSpec LoadStandard() => Load("standard.json");
+
+    /// <summary>軽自動車の寸法を、付属の設定ファイルから読み取る。</summary>
+    public static VehicleSpec LoadKei() => Load("kei.json");
+
+    private static VehicleSpec Load(string name)
     {
-        using var stream = typeof(VehicleSpec).Assembly.GetManifestResourceStream("standard.json")!;
+        using var stream = typeof(VehicleSpec).Assembly.GetManifestResourceStream(name)!;
         using var reader = new StreamReader(stream);
         return Parse(reader.ReadToEnd());
     }

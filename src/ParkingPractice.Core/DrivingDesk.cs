@@ -65,6 +65,6 @@ public sealed class DrivingDesk(ControlSession session, Practice practice)
 
         practice.Advance(Input, seconds);
         session.Feedback = new VehicleFeedback(
-            practice.Vehicle.Gear, practice.Vehicle.Speed * 3.6, practice.Notice);
+            practice.Vehicle.Gear, practice.Vehicle.Speed * 3.6, practice.Notice, practice.Score);
     }
 }

@@ -151,7 +151,7 @@ public sealed class ServerTests : IAsyncLifetime
         while (state.GetProperty("wheel").GetDouble() <= 200);
         Assert.Equal("active", state.GetProperty("state").GetString());
 
-        _session.Feedback = new VehicleFeedback(Gear.R, -3.4, Notice.Contact);
+        _session.Feedback = new VehicleFeedback(Gear.R, -3.4, Notice.Contact, 72);
         do
         {
             state = await WaitAsync(socket, "state");
@@ -159,6 +159,7 @@ public sealed class ServerTests : IAsyncLifetime
         while (state.GetProperty("gear").GetString() != "R");
         Assert.Equal(3, state.GetProperty("speed").GetDouble());
         Assert.Equal("Contact", state.GetProperty("notice").GetString());
+        Assert.Equal(72, state.GetProperty("score").GetInt32());
     }
 
     [Fact]

@@ -291,6 +291,7 @@ public sealed class ConnectionServer : IAsyncDisposable
                         gear = feedback.Gear.ToString(),
                         speed = Math.Round(Math.Abs(feedback.SpeedKmh)),
                         notice = feedback.Notice.ToString(),
+                        score = feedback.Score,
                     },
                     cancellation);
                 await timer.WaitForNextTickAsync(cancellation);
