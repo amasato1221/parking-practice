@@ -29,6 +29,11 @@ public abstract record ClientMessage
         double DeviceTime, double Beta, double Gamma, double Throttle, double Brake, ViewDirection View)
         : ClientMessage;
 
+    /// <summary>指で回したハンドルの角度(右が正)と、押し続けている操作。</summary>
+    public sealed record Wheel(
+        double DeviceTime, double Degrees, double Throttle, double Brake, ViewDirection View)
+        : ClientMessage;
+
     /// <summary>シフトの切り替えの要求。</summary>
     public sealed record Shift(Gear Gear) : ClientMessage;
 
@@ -61,6 +66,7 @@ public abstract record ClientMessage
                 ? type.GetString() switch
                 {
                     "input" => ParseInput(root),
+                    "wheel" => ParseWheel(root),
                     "center" => new Center(),
                     "resume" => new Resume(),
                     "restart" => new Restart(),
@@ -76,11 +82,26 @@ public abstract record ClientMessage
         }
     }
 
-    private static Input? ParseInput(JsonElement root)
+    private static Input? ParseInput(JsonElement root) =>
+        Number(root, "beta") is { } beta
+        && Number(root, "gamma") is { } gamma
+        && Math.Abs(beta) <= 180
+        && Math.Abs(gamma) <= 90
+        && ParseHeld(root) is var (time, throttle, brake, view)
+            ? new Input(time, beta, gamma, throttle, brake, view)
+            : null;
+
+    private static Wheel? ParseWheel(JsonElement root) =>
+        Number(root, "degrees") is { } degrees
+        && Math.Abs(degrees) <= SteeringConverter.MaxWheelDegrees
+        && ParseHeld(root) is var (time, throttle, brake, view)
+            ? new Wheel(time, degrees, throttle, brake, view)
+            : null;
+
+    /// <summary>時刻と、押し続けている操作を読み取る。</summary>
+    private static (double Time, double Throttle, double Brake, ViewDirection View)? ParseHeld(JsonElement root)
     {
         if (Number(root, "time") is not { } time
-            || Number(root, "beta") is not { } beta
-            || Number(root, "gamma") is not { } gamma
             || Number(root, "throttle") is not { } throttle
             || Number(root, "brake") is not { } brake
             || Name<ViewDirection>(root, "view") is not { } view)
@@ -88,9 +109,7 @@ public abstract record ClientMessage
             return null;
         }
 
-        return Math.Abs(beta) <= 180 && Math.Abs(gamma) <= 90 && IsDepth(throttle) && IsDepth(brake)
-            ? new Input(time, beta, gamma, throttle, brake, view)
-            : null;
+        return IsDepth(throttle) && IsDepth(brake) ? (time, throttle, brake, view) : null;
     }
 
     private static Pong? ParsePong(JsonElement root)

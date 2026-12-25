@@ -40,21 +40,21 @@ public partial class Main : Node3D
     private readonly Label _status = new();
     private readonly Label _drive = new();
     private readonly TireIndicator _tires = new() { SizeFlagsHorizontal = Control.SizeFlags.ShrinkCenter };
-    private readonly CheckButton _guideToggle = new()
-    {
-        Text = "手順を案内する (G)", ButtonPressed = true, FocusMode = Control.FocusModeEnum.None,
-    };
-
     private readonly Label _latencyText = new();
-    private readonly Label _sensitivity = new();
-    private readonly OptionButton _taskChoice = NewChoice("課題", Enum.GetValues<ParkingTask>().Select(ParkingLot.NameOf));
-    private readonly OptionButton _difficultyChoice =
-        NewChoice("難しさ", Enum.GetValues<Difficulty>().Select(ParkingLot.NameOf), (int)Difficulty.Normal);
-
-    private readonly OptionButton _vehicleChoice;
     private readonly VehicleSpec[] _vehicles = [VehicleSpec.LoadStandard(), VehicleSpec.LoadKei()];
     private readonly RecordStore _records = new(ProjectSettings.GlobalizePath("user://records.json"));
-    private bool _showsGuide = true;
+    private readonly JsonFile<Settings> _settingsFile =
+        Settings.OpenFile(ProjectSettings.GlobalizePath("user://settings.json"));
+
+    private readonly SettingsPanel _settingsPanel;
+    private readonly WelcomePanel _welcome;
+    private readonly MonitorWindows _monitorWindows = new();
+    private readonly HeadSway _sway = new();
+    private readonly AdviceChime _chime = new();
+    private Settings _settings;
+    private Core.Monitor[] _monitors = [];
+    private bool _hasUnsavedSettings;
+    private double _untilCheck;
     private IReadOnlyList<IPAddress> _addresses = [];
     private int _addressIndex;
     private int _contactCount;
@@ -66,14 +66,18 @@ public partial class Main : Node3D
     /// <summary>練習の準備をする。</summary>
     public Main()
     {
-        _vehicleChoice = NewChoice("車種", _vehicles.Select(v => v.Name));
-        _practice = new Practice(_vehicles[0], CreateLot());
+        _settings = _settingsFile.Load()?.Normalize() ?? new Settings();
+        _practice = new Practice(SelectedVehicle, CreateLot());
         _desk = new DrivingDesk(_session, _practice);
         _car = new PlayerCar(_practice.Spec);
         _marker = new StopMarker(_practice.Spec, _practice.Guide);
         _lotModel = new LotModel(_practice.Lot, _vehicles[0]);
         _result = new ResultPanel(_desk.PressRestart, ToggleReplay, ToggleRecords) { Visible = false };
         _replayPanel = new ReplayPanel(ToggleReplay);
+        _settingsPanel = new SettingsPanel(
+            _settings, [.. _vehicles.Select(v => v.Name)], _latencyText, () => ShowWelcome(true));
+        _settingsPanel.Changed += ChangeSettings;
+        _welcome = new WelcomePanel(CloseWelcome);
     }
 
     /// <inheritdoc/>
@@ -85,7 +89,11 @@ public partial class Main : Node3D
         AddChild(_topCamera);
         FitTopCamera();
         AddChild(_sounds);
+        AddChild(_monitorWindows);
         BuildInterface();
+        ShowWelcome(!_settings.HasReadNotice);
+        ApplySettings();
+        CheckMonitors();
         StartServer();
     }
 
@@ -106,15 +114,26 @@ public partial class Main : Node3D
         }
 
         ShowCar(delta);
-        ShowGuide();
+        ShowGuide(delta);
         ShowStatus(snapshot);
         NotifyChanges();
+
+        // モニターの確認と設定の保存は、時々で足りる。
+        _untilCheck -= delta;
+        if (_untilCheck <= 0)
+        {
+            _untilCheck = 1;
+            CheckMonitors();
+            SaveSettings();
+            _settingsPanel.FrameRate.Text = $"今の速さ: 毎秒{Engine.GetFramesPerSecond():0}コマ";
+        }
 
         // 端末がつながったら景色を広く見せ、接続をやり直すときは再びQRコードを出す。
         if (_desk.UsesKeyboard != _usedKeyboard)
         {
             _usedKeyboard = _desk.UsesKeyboard;
             _menu.Visible = _usedKeyboard;
+            _welcome.Visible = false;
         }
     }
 
@@ -138,7 +157,7 @@ public partial class Main : Node3D
             case Key.S: _desk.PressView(ViewDirection.Back); break;
             case Key.T: _desk.PressView(ViewDirection.Top); break;
             case Key.Backspace: _desk.PressRestart(); break;
-            case Key.G: _guideToggle.ButtonPressed = !_guideToggle.ButtonPressed; break;
+            case Key.G: _settingsPanel.ToggleGuide(); break;
             case Key.L: ToggleRecords(); break;
             case Key.V: ToggleReplay(); break;
             case Key.Space when _replayPanel.Visible: _replayPanel.Replay.TogglePlay(); break;
@@ -149,6 +168,8 @@ public partial class Main : Node3D
     /// <inheritdoc/>
     public override void _ExitTree()
     {
+        SaveSettings();
+
         // 画面のスレッドを待たせても進むよう、別のスレッドで後始末をする。
         if (_server is { } server)
         {
@@ -177,7 +198,12 @@ public partial class Main : Node3D
         _car.SteerAngle = steer;
         _tires.SteerAngle = steer;
         _car.View = view;
+        _car.ShowsMirrors = view != ViewDirection.Top || _monitorWindows.IsActive;
+        _car.Sway = _sway.Update(replayed is null ? _practice.Vehicle.Speed : 0, delta, _settings.Sway);
         _car.UpdateHead(delta);
+        _monitorWindows.Follow(_car, _menu.Visible);
+        _sounds.UpdateEngine(_desk.Input.Throttle, _practice.Vehicle.Speed, delta);
+        _sounds.PauseEngine(_practice.IsCompleted);
         _topCamera.Current = view == ViewDirection.Top;
         if (replayed is null)
         {
@@ -221,7 +247,7 @@ public partial class Main : Node3D
                 Notice.WrongDirection => "前後の向きが逆です。入れ直してください",
                 Notice.Completed => "駐車できました",
                 _ when snapshot is { State: ControlState.Active, IsTiltReliable: false } => "iPhoneを立てて持ってください",
-                _ when _practice.Vehicle.Gear == Gear.P && !_showsGuide => DescribeGoal(),
+                _ when _practice.Vehicle.Gear == Gear.P && !_settings.ShowsGuide => DescribeGoal(),
                 _ => string.Empty,
             },
         };
@@ -252,11 +278,16 @@ public partial class Main : Node3D
         : $"{(degrees > 0 ? "右" : "左")}へ{Math.Abs(degrees) / 360:0.0}回転";
 
     /// <summary>次の手順、目標のタイヤの向き、止まる位置を示す。</summary>
-    private void ShowGuide()
+    private void ShowGuide(double delta)
     {
-        var advice = _showsGuide && !_practice.IsCompleted
+        var advice = _settings.ShowsGuide && !_practice.IsCompleted
             ? _practice.Guide.GetAdvice(_practice.Vehicle, _desk.Input.WheelDegrees)
             : default;
+        if (_chime.Update(advice.Kind, delta))
+        {
+            _sounds.PlayGuide();
+        }
+
         _guideText.Text = advice.Kind switch
         {
             AdviceKind.ShiftToDrive when _practice.HasReversed && _practice.Lot.Task == ParkingTask.Forward =>
@@ -281,7 +312,7 @@ public partial class Main : Node3D
 
         // 止まる位置から動き出したら、枠は役目を終える。
         var turned = Math.Abs(_practice.Vehicle.Pose.Heading - _practice.Lot.Start.Heading);
-        _marker.Visible = _showsGuide && !_practice.HasReversed && turned < 0.4 && !_practice.IsCompleted;
+        _marker.Visible = _settings.ShowsGuide && !_practice.HasReversed && turned < 0.4 && !_practice.IsCompleted;
         _tires.TargetAngle = advice.Kind == AdviceKind.None
             ? null
             : ToSteerAngle(advice.WheelDegrees);
@@ -328,7 +359,7 @@ public partial class Main : Node3D
                 DateTimeOffset.Now,
                 ParkingLot.NameOf(_practice.Lot.Task),
                 _practice.Spec.Name,
-                _showsGuide,
+                _settings.ShowsGuide,
                 score,
                 _practice.Result,
                 ParkingLot.NameOf(_practice.Lot.Difficulty)));
@@ -355,12 +386,96 @@ public partial class Main : Node3D
 
     /// <summary>選ばれた課題と難しさの駐車場を作る。周りに停めてある車は、選んだ車種によらず普通車にする。</summary>
     private ParkingLot CreateLot() => ParkingLot.Create(
-        (ParkingTask)_taskChoice.Selected, (Difficulty)_difficultyChoice.Selected, _vehicles[0]);
+        _settings.Task, _settings.Difficulty, _vehicles[0]);
+
+    /// <summary>選ばれた車種。名前が見つからなければ、最初の車種にする。</summary>
+    private VehicleSpec SelectedVehicle =>
+        _vehicles.FirstOrDefault(v => v.Name == _settings.Vehicle) ?? _vehicles[0];
+
+    /// <summary>変えた設定を反映する。課題、難しさ、車種が変わったら、最初からやり直す。</summary>
+    private void ChangeSettings(Settings settings)
+    {
+        var previous = _settings;
+        _settings = settings with { HasReadNotice = previous.HasReadNotice };
+        _hasUnsavedSettings = true;
+        if ((previous.Task, previous.Difficulty, previous.Vehicle)
+            != (settings.Task, settings.Difficulty, settings.Vehicle))
+        {
+            RebuildScene();
+        }
+
+        ApplySettings();
+        ArrangeMonitors();
+    }
+
+    private void ApplySettings()
+    {
+        _session.FullLockTiltDegrees = _settings.FullLockTilt;
+        Sounds.SetVolume(_settings.Volume, _settings.IsMuted);
+        _car.FieldOfView = _settings.FieldOfView;
+        _car.MirrorQuality = _settings.MirrorQuality;
+        GetViewport().Scaling3DScale = (float)_settings.RenderScale / 100;
+        _monitorWindows.SetRenderScale(_settings.RenderScale);
+    }
+
+    /// <summary>変えた設定をファイルに残す。</summary>
+    private void SaveSettings()
+    {
+        if (!_hasUnsavedSettings)
+        {
+            return;
+        }
+
+        _hasUnsavedSettings = false;
+        try
+        {
+            _settingsFile.Save(_settings);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // 残せなくても、今の練習は続けられる。
+            GD.PushWarning(e.ToString());
+        }
+    }
+
+    /// <summary>初回の注意を開くか閉じる。設定の画面とは重ねない。</summary>
+    private void ShowWelcome(bool isVisible)
+    {
+        _welcome.Visible = isVisible;
+        _menu.Visible = !isVisible;
+    }
+
+    private void CloseWelcome()
+    {
+        ShowWelcome(false);
+        _settings = _settings with { HasReadNotice = true };
+        _hasUnsavedSettings = true;
+    }
+
+    /// <summary>モニターがつながったり外れたりしたら、並べ直す。</summary>
+    private void CheckMonitors()
+    {
+        var monitors = MonitorWindows.GetMonitors();
+        if (monitors.SequenceEqual(_monitors))
+        {
+            return;
+        }
+
+        _monitors = monitors;
+        _settingsPanel.ShowMonitors(monitors, ArrangeMonitors());
+    }
+
+    private IReadOnlyList<MonitorSetting> ArrangeMonitors()
+    {
+        var assignments = MonitorLayout.Resolve(_monitors, _settings.Monitors);
+        _monitorWindows.Apply(_monitors, assignments, _settings.FieldOfView);
+        return assignments;
+    }
 
     /// <summary>選ばれた課題、難しさ、車種に変えて、最初からやり直す。</summary>
-    private void ApplyChoices()
+    private void RebuildScene()
     {
-        _practice.Configure(_vehicles[_vehicleChoice.Selected], CreateLot());
+        _practice.Configure(SelectedVehicle, CreateLot());
         foreach (var node in (Node[])[_lotModel, _car, _marker])
         {
             RemoveChild(node);
@@ -505,6 +620,7 @@ public partial class Main : Node3D
         root.AddChild(_result);
         root.AddChild(_recordPanel);
         root.AddChild(_replayPanel);
+        root.AddChild(_welcome);
         BuildMenu();
 
         var layer = new CanvasLayer();
@@ -560,71 +676,6 @@ public partial class Main : Node3D
         _menu.AddChild(columns);
         columns.AddChild(_panel);
 
-        var settings = new VBoxContainer { CustomMinimumSize = new Vector2(330, 0) };
-        settings.AddThemeConstantOverride("separation", 10);
-        columns.AddChild(settings);
-
-        foreach (var choice in (OptionButton[])[_taskChoice, _difficultyChoice, _vehicleChoice])
-        {
-            choice.ItemSelected += _ => ApplyChoices();
-            settings.AddChild(choice);
-        }
-
-        settings.AddChild(new Label
-        {
-            Text = "どれかを変えると、最初からやり直します",
-            Modulate = new Color(1, 1, 1, 0.7f),
-        });
-        _guideToggle.Toggled += shows => _showsGuide = shows;
-        settings.AddChild(_guideToggle);
-
-        var slider = new HSlider
-        {
-            MinValue = SteeringConverter.MinFullLockTilt,
-            MaxValue = SteeringConverter.MaxFullLockTilt,
-            Step = 5,
-            Value = _session.FullLockTiltDegrees,
-            CustomMinimumSize = new Vector2(0, 28),
-            FocusMode = Control.FocusModeEnum.None, // 矢印キーは運転に使う
-        };
-        slider.ValueChanged += SetSensitivity;
-        foreach (var label in (Label[])[_sensitivity, _latencyText])
-        {
-            label.AutowrapMode = TextServer.AutowrapMode.Arbitrary;
-        }
-
-        settings.AddChild(_sensitivity);
-        settings.AddChild(slider);
-        settings.AddChild(_latencyText);
-        settings.AddChild(new Label
-        {
-            Text = "キーボードの操作 (iPhoneをつなぐまで)\n"
-                + "← →  ハンドル    C  中央に戻す\n"
-                + "↑  アクセル    ↓ / スペース  ブレーキ\n"
-                + "P  R  N  D  シフト\n"
-                + "Q  左    W  前    E  右    S  後ろ    T  真上\n"
-                + "Backspace  やり直す (いつでも使えます)\n"
-                + "G  案内の切り替え    L  記録 (いつでも使えます)\n"
-                + "V  走行の振り返り (駐車し終えた後)",
-        });
-        SetSensitivity(slider.Value);
-    }
-
-    private static OptionButton NewChoice(string title, IEnumerable<string> names, int selected = 0)
-    {
-        var choice = new OptionButton { FocusMode = Control.FocusModeEnum.None };
-        foreach (var name in names)
-        {
-            choice.AddItem($"{title}: {name}");
-        }
-
-        choice.Selected = selected;
-        return choice;
-    }
-
-    private void SetSensitivity(double tilt)
-    {
-        _session.FullLockTiltDegrees = tilt;
-        _sensitivity.Text = $"感度: 端末を{tilt:0}度傾けると、ハンドルをいっぱいまで切ります";
+        columns.AddChild(_settingsPanel);
     }
 }

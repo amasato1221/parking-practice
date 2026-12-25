@@ -1,4 +1,5 @@
 using Godot;
+using ParkingPractice.Core;
 
 namespace ParkingPractice.App;
 
@@ -14,6 +15,10 @@ public partial class Mirror : Node3D
     private readonly SubViewport _viewport;
     private readonly Camera3D _camera;
     private readonly Transform3D _cameraInCar;
+    private readonly Vector2 _size;
+    private bool _isActive;
+    private int _interval = 1;
+    private int _frame;
 
     /// <summary>鏡を作る。位置はすべて車の座標で表す。</summary>
     /// <param name="eye">運転者の目。</param>
@@ -23,6 +28,8 @@ public partial class Mirror : Node3D
     /// <param name="radius">鏡の面の曲がりの半径(メートル)。小さいほど凸面が強く、広い範囲が小さく映る。</param>
     public Mirror(Vector3 eye, Vector3 center, Vector2 size, Vector3 toward, float radius)
     {
+        _size = size;
+
         // 目と映したい方向のちょうど中間へ、鏡を向ける。
         var normal = ((eye - center).Normalized() + toward.Normalized()).Normalized();
         Transform = new Transform3D(Basis.LookingAt(-normal, Vector3.Up), center);
@@ -68,10 +75,43 @@ public partial class Mirror : Node3D
     /// <summary>景色を描くか。見えないときは止めて負荷を下げる。</summary>
     public bool IsActive
     {
-        set => _viewport.RenderTargetUpdateMode =
-            value ? SubViewport.UpdateMode.Always : SubViewport.UpdateMode.Disabled;
+        set
+        {
+            _isActive = value;
+            SetUpdateMode();
+        }
+    }
+
+    /// <summary>景色の細かさと、更新の回数。</summary>
+    public MirrorQuality Quality
+    {
+        set
+        {
+            var scale = value switch
+            {
+                MirrorQuality.High => 1,
+                MirrorQuality.Medium => 0.6f,
+                _ => 0.4f,
+            };
+            _interval = value == MirrorQuality.Low ? 2 : 1;
+            var pixels = _size * PixelsPerMeter * scale;
+            _viewport.Size = new Vector2I((int)pixels.X, (int)pixels.Y);
+            SetUpdateMode();
+        }
     }
 
     /// <summary>車の動きに合わせる。</summary>
-    public void Follow(Node3D car) => _camera.GlobalTransform = car.GlobalTransform * _cameraInCar;
+    public void Follow(Node3D car)
+    {
+        _camera.GlobalTransform = car.GlobalTransform * _cameraInCar;
+        if (_isActive && _interval > 1 && ++_frame % _interval == 0)
+        {
+            _viewport.RenderTargetUpdateMode = SubViewport.UpdateMode.Once;
+        }
+    }
+
+    // 間引いて更新するときは、Follow で1回ずつ描かせる。
+    private void SetUpdateMode() => _viewport.RenderTargetUpdateMode = _isActive && _interval == 1
+        ? SubViewport.UpdateMode.Always
+        : SubViewport.UpdateMode.Disabled;
 }

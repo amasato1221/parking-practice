@@ -9,8 +9,11 @@ public partial class PlayerCar : CarModel
     /// <summary>ドアミラーの曲がりの半径。乗用車の一般的な値に近づけた。</summary>
     private const float DoorMirrorRadius = 1.25f;
 
+    /// <summary>視線を下へ向ける角度。</summary>
+    private const float LookDown = -5;
+
     private readonly SteeringWheel _wheel = new();
-    private readonly Camera3D _camera = new() { Fov = 58, Near = 0.05f };
+    private readonly Camera3D _camera = new() { Near = 0.05f };
 
     /// <summary>運転者の目の位置。右ハンドルなので右に寄る。</summary>
     private readonly Vector3 _eye;
@@ -21,6 +24,7 @@ public partial class PlayerCar : CarModel
     private readonly List<Mirror> _mirrors = [];
     private ViewDirection _view;
     private float _yaw;
+    private float _fieldOfView = 58;
 
     /// <summary>運転する車を作る。</summary>
     public PlayerCar(VehicleSpec spec)
@@ -47,11 +51,36 @@ public partial class PlayerCar : CarModel
         {
             _view = value;
             _camera.Current = value != ViewDirection.Top;
-            foreach (var mirror in _mirrors)
-            {
-                mirror.IsActive = _camera.Current;
-            }
         }
+    }
+
+    /// <summary>前を見るときの視野の広さ(上下の角度)。</summary>
+    public double FieldOfView
+    {
+        set => _fieldOfView = (float)value;
+    }
+
+    /// <summary>加速と減速での揺れ。上向きの角度(度)。</summary>
+    public double Sway { get; set; }
+
+    /// <summary>ミラーに景色を描くか。見えないときは止めて負荷を下げる。</summary>
+    public bool ShowsMirrors
+    {
+        set => _mirrors.ForEach(mirror => mirror.IsActive = value);
+    }
+
+    /// <summary>ミラーの画質。</summary>
+    public MirrorQuality MirrorQuality
+    {
+        set => _mirrors.ForEach(mirror => mirror.Quality = value);
+    }
+
+    /// <summary>運転者の目の位置と、ある方向を見る向き。</summary>
+    /// <param name="yaw">車の前から右への角度(度)。</param>
+    public Transform3D GetEye(float yaw)
+    {
+        var basis = Basis.FromEuler(new Vector3(Mathf.DegToRad(LookDown + (float)Sway * Mathf.Cos(Mathf.DegToRad(yaw))), Mathf.DegToRad(-yaw), 0));
+        return GlobalTransform * new Transform3D(basis, _eye);
     }
 
     /// <inheritdoc/>
@@ -78,15 +107,15 @@ public partial class PlayerCar : CarModel
         // 左右を見るときは画角を狭め、ドアミラーを大きく見せる。
         var (target, fov) = _view switch
         {
-            ViewDirection.Left => (56f, 40f),
-            ViewDirection.Right => (-48f, 48f),
-            ViewDirection.Back => (180f, 58f),
-            _ => (0f, 58f),
+            ViewDirection.Left => (56f, _fieldOfView * 0.69f),
+            ViewDirection.Right => (-48f, _fieldOfView * 0.83f),
+            ViewDirection.Back => (180f, _fieldOfView),
+            _ => (0f, _fieldOfView),
         };
         var amount = 1 - Mathf.Exp(-12 * (float)seconds);
         _yaw = Mathf.Lerp(_yaw, target, amount);
         _camera.Fov = Mathf.Lerp(_camera.Fov, fov, amount);
-        _camera.RotationDegrees = new Vector3(-5, _yaw, 0);
+        _camera.RotationDegrees = new Vector3(LookDown + ((float)Sway * Mathf.Cos(Mathf.DegToRad(_yaw))), _yaw, 0);
         _camera.Position = _camera.Position.Lerp(_view == ViewDirection.Back ? _leaningEye : _eye, amount);
         foreach (var mirror in _mirrors)
         {

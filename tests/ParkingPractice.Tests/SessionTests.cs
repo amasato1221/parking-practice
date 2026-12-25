@@ -192,6 +192,28 @@ public class SessionTests
     }
 
     [Fact]
+    public void 指で回した角度をそのままハンドルに伝える()
+    {
+        var session = NewSession();
+        session.Handle(new ClientMessage.Wheel(0, -200, 0.4, 0.2, ViewDirection.Left));
+        var active = session.GetSnapshot();
+        Assert.Equal(new DriveInput(-200, 0.4, 0.2), active.Drive);
+        Assert.Equal((ControlState.Active, true, ViewDirection.Left), (active.State, active.IsTiltReliable, active.View));
+
+        // 途切れて一時停止した後は、再開するまで動かさない。
+        _now += 600;
+        session.Handle(new ClientMessage.Wheel(0, 100, 0, 1, ViewDirection.Front));
+        Assert.Equal((ControlState.Paused, -200.0, true), (session.GetSnapshot().State, session.GetSnapshot().WheelDegrees, session.GetSnapshot().CanResume));
+        session.Handle(new ClientMessage.Resume());
+        session.Handle(new ClientMessage.Wheel(0, 100, 0, 1, ViewDirection.Front));
+        Assert.Equal(100, session.GetSnapshot().WheelDegrees);
+
+        // 傾きの操作に変えると、そのときの持ち方が中央になる。
+        session.Handle(Held(40));
+        Assert.Equal(0, session.GetSnapshot().WheelDegrees);
+    }
+
+    [Fact]
     public void シフトとやり直しは操作中だけ届いた順に受け付ける()
     {
         var session = NewSession();
@@ -241,6 +263,13 @@ public class SessionTests
     [InlineData("""{"type":"input","time":1,"beta":-180,"gamma":-90,"throttle":0,"brake":1,"view":"Front"}""")]
     public void 姿勢を読み取る(string json) => Assert.IsType<ClientMessage.Input>(Parse(json));
 
+    [Theory]
+    [InlineData(-540)]
+    [InlineData(540)]
+    public void 指で回した角度を読み取る(double degrees) => Assert.Equal(
+        new ClientMessage.Wheel(1.5, degrees, 0.5, 1, ViewDirection.Top),
+        Parse($$"""{"type":"wheel","time":1.5,"degrees":{{degrees}},"throttle":0.5,"brake":1,"view":"Top"}"""));
+
     [Fact]
     public void そのほかのメッセージを読み取る()
     {
@@ -278,6 +307,10 @@ public class SessionTests
     [InlineData("""{"type":"input","time":1,"beta":0,"gamma":0,"throttle":-0.1,"brake":0,"view":"Front"}""")]
     [InlineData("""{"type":"input","time":1,"beta":0,"gamma":0,"brake":0,"view":"Front"}""")]
     [InlineData("""{"type":"input","time":1,"beta":0,"gamma":0,"throttle":0,"view":"Front"}""")]
+    // 指で回した角度: ない、範囲外、押し続けている操作が欠けている
+    [InlineData("""{"type":"wheel","time":1,"throttle":0,"brake":0,"view":"Front"}""")]
+    [InlineData("""{"type":"wheel","time":1,"degrees":541,"throttle":0,"brake":0,"view":"Front"}""")]
+    [InlineData("""{"type":"wheel","degrees":1,"throttle":0,"brake":0,"view":"Front"}""")]
     // 見る方向とシフト: ない、文字でない、決められた名前でない
     [InlineData("""{"type":"input","time":1,"beta":0,"gamma":0,"throttle":0,"brake":0}""")]
     [InlineData("""{"type":"shift"}""")]
