@@ -81,20 +81,18 @@ public sealed class Vehicle(VehicleSpec spec, Pose start)
     /// <summary>操作に従って速さと前輪を更新し、一定時間後の位置を返す。車はまだ動かさない。</summary>
     public Pose Plan(DriveInput input, double seconds)
     {
-        var wheel = Math.Clamp(input.WheelDegrees / SteeringConverter.MaxWheelDegrees, -1, 1);
-        SteerAngle = wheel * spec.MaxSteerAngle;
+        SteerAngle = ToSteerAngle(input.WheelDegrees);
         UpdateSpeed(input, seconds);
         return Predict(seconds);
     }
 
     /// <summary>今の速さと前輪のまま進んだ、一定時間後の位置を求める。</summary>
-    public Pose Predict(double seconds)
-    {
-        var distance = Speed * seconds;
-        var turn = distance * Math.Tan(SteerAngle) / spec.Wheelbase;
-        var direction = Point.Direction(Pose.Heading + (turn / 2));
-        return new Pose(Pose.RearAxle + (direction * distance), Pose.Heading + turn);
-    }
+    public Pose Predict(double seconds) => Move(SteerAngle, Speed * seconds);
+
+    /// <summary>ハンドルをある角度に保って動いた後の位置を求める。</summary>
+    /// <param name="wheelDegrees">ハンドルの角度(右が正)。</param>
+    /// <param name="distance">動く距離(メートル)。前進が正。</param>
+    public Pose PredictMove(double wheelDegrees, double distance) => Move(ToSteerAngle(wheelDegrees), distance);
 
     /// <summary>計算した位置へ動かす。</summary>
     public void MoveTo(Pose pose) => Pose = pose;
@@ -108,6 +106,16 @@ public sealed class Vehicle(VehicleSpec spec, Pose start)
         spec.Length,
         spec.Width,
         pose.Heading);
+
+    private double ToSteerAngle(double wheelDegrees) =>
+        Math.Clamp(wheelDegrees / SteeringConverter.MaxWheelDegrees, -1, 1) * spec.MaxSteerAngle;
+
+    private Pose Move(double steerAngle, double distance)
+    {
+        var turn = distance * Math.Tan(steerAngle) / spec.Wheelbase;
+        var direction = Point.Direction(Pose.Heading + (turn / 2));
+        return new Pose(Pose.RearAxle + (direction * distance), Pose.Heading + turn);
+    }
 
     private void UpdateSpeed(DriveInput input, double seconds)
     {

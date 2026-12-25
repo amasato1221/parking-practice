@@ -4,7 +4,7 @@ namespace ParkingPractice.Core;
 /// <param name="Lateral">枠の中心からの左右のずれ(メートル)。右が正。</param>
 /// <param name="Longitudinal">枠の中心からの前後のずれ(メートル)。前が正。</param>
 /// <param name="AngleDegrees">枠に対する車の傾き(度)。右が正。</param>
-/// <param name="ExtraTurns">最初の後退より後に、前進と後退を切り替えた回数。</param>
+/// <param name="ExtraTurns">前進と後退を切り替えた回数。後ろ向きに入れる課題では、最初の後退より後だけを数える。</param>
 /// <param name="Seconds">かかった時間(秒)。</param>
 /// <param name="Contacts">接触した回数。</param>
 public sealed record ParkingResult(

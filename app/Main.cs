@@ -7,7 +7,7 @@ using ParkingPractice.Core;
 
 namespace ParkingPractice.App;
 
-/// <summary>バック駐車の練習画面。端末またはキーボードの操作で車を動かす。</summary>
+/// <summary>駐車の練習画面。端末またはキーボードの操作で車を動かす。</summary>
 public partial class Main : Node3D
 {
     private const int SecurePort = 47443;
@@ -23,15 +23,18 @@ public partial class Main : Node3D
     private readonly DrivingDesk _desk;
     private PlayerCar _car;
     private StopMarker _marker;
+    private LotModel _lotModel;
+    private TrackLine? _trackLine;
     private readonly Camera3D _topCamera = new()
     {
-        Projection = Camera3D.ProjectionType.Orthogonal, Size = 13.5f, RotationDegrees = new Vector3(-90, 0, 0),
+        Projection = Camera3D.ProjectionType.Orthogonal, RotationDegrees = new Vector3(-90, 0, 0),
     };
 
     private readonly Sounds _sounds = new();
     private readonly DarkPanel _menu = new();
     private readonly ResultPanel _result;
     private readonly RecordPanel _recordPanel = new();
+    private readonly ReplayPanel _replayPanel;
     private readonly Label _guideText = new();
     private readonly ConnectionPanel _panel = new() { Visible = false };
     private readonly Label _status = new();
@@ -44,6 +47,11 @@ public partial class Main : Node3D
 
     private readonly Label _latencyText = new();
     private readonly Label _sensitivity = new();
+    private readonly OptionButton _taskChoice = NewChoice("課題", Enum.GetValues<ParkingTask>().Select(ParkingLot.NameOf));
+    private readonly OptionButton _difficultyChoice =
+        NewChoice("難しさ", Enum.GetValues<Difficulty>().Select(ParkingLot.NameOf), (int)Difficulty.Normal);
+
+    private readonly OptionButton _vehicleChoice;
     private readonly VehicleSpec[] _vehicles = [VehicleSpec.LoadStandard(), VehicleSpec.LoadKei()];
     private readonly RecordStore _records = new(ProjectSettings.GlobalizePath("user://records.json"));
     private bool _showsGuide = true;
@@ -58,21 +66,24 @@ public partial class Main : Node3D
     /// <summary>練習の準備をする。</summary>
     public Main()
     {
-        // 周りに停めてある車は、選んだ車種によらず普通車にする。
-        _practice = new Practice(_vehicles[0], ParkingLot.CreateReverse(_vehicles[0]));
+        _vehicleChoice = NewChoice("車種", _vehicles.Select(v => v.Name));
+        _practice = new Practice(_vehicles[0], CreateLot());
         _desk = new DrivingDesk(_session, _practice);
         _car = new PlayerCar(_practice.Spec);
         _marker = new StopMarker(_practice.Spec, _practice.Guide);
-        _result = new ResultPanel(_desk.PressRestart, ToggleRecords) { Visible = false };
+        _lotModel = new LotModel(_practice.Lot, _vehicles[0]);
+        _result = new ResultPanel(_desk.PressRestart, ToggleReplay, ToggleRecords) { Visible = false };
+        _replayPanel = new ReplayPanel(ToggleReplay);
     }
 
     /// <inheritdoc/>
     public override void _Ready()
     {
-        AddChild(new LotModel(_practice.Lot, _practice.Spec));
+        AddChild(_lotModel);
         AddChild(_car);
         AddChild(_marker);
         AddChild(_topCamera);
+        FitTopCamera();
         AddChild(_sounds);
         BuildInterface();
         StartServer();
@@ -84,6 +95,16 @@ public partial class Main : Node3D
         _desk.Update(ReadKeys(), delta);
         var snapshot = _session.GetSnapshot();
         _latency.OnFrame(snapshot, Now(), delta * 1000);
+        if (_replayPanel.Visible && !_practice.IsCompleted)
+        {
+            ToggleReplay(); // やり直したら、振り返りを終える
+        }
+
+        if (_replayPanel.Visible)
+        {
+            _replayPanel.Update(delta);
+        }
+
         ShowCar(delta);
         ShowGuide();
         ShowStatus(snapshot);
@@ -119,6 +140,8 @@ public partial class Main : Node3D
             case Key.Backspace: _desk.PressRestart(); break;
             case Key.G: _guideToggle.ButtonPressed = !_guideToggle.ButtonPressed; break;
             case Key.L: ToggleRecords(); break;
+            case Key.V: ToggleReplay(); break;
+            case Key.Space when _replayPanel.Visible: _replayPanel.Replay.TogglePlay(); break;
             case Key.Escape: ToggleMenu(); break;
         }
     }
@@ -144,15 +167,44 @@ public partial class Main : Node3D
 
     private void ShowCar(double delta)
     {
-        var pose = _practice.DisplayPose;
+        var replayed = _replayPanel.Visible ? _replayPanel.Replay.Current : (TrackPoint?)null;
+        var pose = replayed?.Pose ?? _practice.DisplayPose;
+        var wheel = replayed?.WheelDegrees ?? _desk.Input.WheelDegrees;
+        var steer = replayed is null ? _practice.Vehicle.SteerAngle : ToSteerAngle(wheel);
+        var view = replayed is null ? _desk.View : ViewDirection.Top;
         _car.Place(pose.RearAxle, pose.Heading);
-        _car.WheelDegrees = _desk.Input.WheelDegrees;
-        _car.SteerAngle = _practice.Vehicle.SteerAngle;
-        _tires.SteerAngle = _practice.Vehicle.SteerAngle;
-        _car.View = _desk.View;
+        _car.WheelDegrees = wheel;
+        _car.SteerAngle = steer;
+        _tires.SteerAngle = steer;
+        _car.View = view;
         _car.UpdateHead(delta);
-        _topCamera.Current = _desk.View == ViewDirection.Top;
-        _topCamera.Position = new Vector3((float)pose.RearAxle.X, 30, 0);
+        _topCamera.Current = view == ViewDirection.Top;
+        if (replayed is null)
+        {
+            _topCamera.Position = _topCamera.Position with { X = (float)pose.RearAxle.X };
+        }
+    }
+
+    private double ToSteerAngle(double wheelDegrees) =>
+        wheelDegrees / SteeringConverter.MaxWheelDegrees * _practice.Spec.MaxSteerAngle;
+
+    /// <summary>振り返りでは、操作の枠や知らせに隠れないように、走行の全体を収める。</summary>
+    private void FitTopCameraToTrack()
+    {
+        var xs = _practice.Track.Select(point => point.Pose.RearAxle.X).Append(_practice.Lot.Slot.Center.X).ToArray();
+        var screen = GetViewport().GetVisibleRect().Size;
+        var width = (float)(xs.Max() - xs.Min()) + 10;
+        FitTopCamera();
+        _topCamera.Size = Mathf.Max(_topCamera.Size / 0.68f, width * screen.Y / screen.X);
+        _topCamera.Position = _topCamera.Position with { X = (float)(xs.Max() + xs.Min()) / 2 };
+    }
+
+    /// <summary>真上からの視点に、駐車場の奥行きがちょうど収まるようにする。</summary>
+    private void FitTopCamera()
+    {
+        var walls = _practice.Lot.Obstacles.SelectMany(o => o.Box.Corners).Select(corner => corner.Y).ToArray();
+        _topCamera.Size = (float)(walls.Max() - walls.Min()) + 0.6f;
+        _topCamera.Position = new Vector3(0, 30, (float)-(walls.Max() + walls.Min()) / 2);
     }
 
     private void ShowStatus(ControlSnapshot snapshot)
@@ -166,19 +218,34 @@ public partial class Main : Node3D
                 Notice.Contact => "当たりました。反対の方向へ動かしてください",
                 Notice.BrakeToShift => "止まってブレーキを踏みながら切り替えてください",
                 Notice.OutsideSlot => "枠に収まっていません。ブレーキを踏んで切り替え、動かし直してください",
-                Notice.WrongDirection => "前後の向きが逆です。後ろ向きに入れてください",
+                Notice.WrongDirection => "前後の向きが逆です。入れ直してください",
                 Notice.Completed => "駐車できました",
                 _ when snapshot is { State: ControlState.Active, IsTiltReliable: false } => "iPhoneを立てて持ってください",
-                _ when _practice.Vehicle.Gear == Gear.P && !_showsGuide => "青い枠へ後ろ向きに入れ、「P」で終わります",
+                _ when _practice.Vehicle.Gear == Gear.P && !_showsGuide => DescribeGoal(),
                 _ => string.Empty,
             },
         };
         var warns = _practice.Notice == Notice.Contact;
         _status.AddThemeColorOverride("font_color", warns ? new Color("#ff8a7a") : Colors.White);
+        if (_replayPanel.Visible)
+        {
+            var point = _replayPanel.Replay.Current;
+            _status.Text = string.Empty;
+            _drive.Text = $"{point.Gear}   ハンドル {DescribeWheel(point.WheelDegrees)}";
+            return;
+        }
+
         _drive.Text = $"{_practice.Vehicle.Gear}   {Math.Abs(_practice.Vehicle.Speed * 3.6):0} km/h   "
             + $"ハンドル {DescribeWheel(_desk.Input.WheelDegrees)}   接触 {_practice.ContactCount}回";
         _latencyText.Text = _serverError ?? DescribeLatency();
     }
+
+    private string DescribeGoal() => _practice.Lot.Task switch
+    {
+        ParkingTask.Reverse => "青い枠へ後ろ向きに入れ、「P」で終わります",
+        ParkingTask.Forward => "青い枠へ前向きに入れ、「P」で終わります",
+        _ => "左側の青い枠へ後ろから入れ、「P」で終わります",
+    };
 
     private static string DescribeWheel(double degrees) => Math.Abs(degrees) < 18
         ? "まっすぐ"
@@ -192,6 +259,8 @@ public partial class Main : Node3D
             : default;
         _guideText.Text = advice.Kind switch
         {
+            AdviceKind.ShiftToDrive when _practice.HasReversed && _practice.Lot.Task == ParkingTask.Forward =>
+                "止まって「D」に入れ、枠へ入れ直します",
             AdviceKind.ShiftToDrive when _practice.HasReversed => "止まって「D」に入れ、前へ出て位置を直します",
             AdviceKind.ShiftToDrive => "ブレーキを踏みながら「D」に入れます",
             AdviceKind.ShiftToReverse => "止まって、ブレーキを踏みながら「R」に入れます",
@@ -200,15 +269,22 @@ public partial class Main : Node3D
             AdviceKind.ReverseTurning => "ハンドルはそのままで、ゆっくり下がります",
             AdviceKind.ReverseStraight when advice.Distance is { } distance => $"まっすぐ下がります。あと {distance:0.0} m",
             AdviceKind.ReverseStraight => "まっすぐ下がります",
+            AdviceKind.ForwardTurning => "ハンドルはそのままで、ゆっくり進みます",
+            AdviceKind.ForwardStraight when advice.Distance is { } distance => $"まっすぐ進みます。あと {distance:0.0} m",
+            AdviceKind.ForwardStraight => "まっすぐ進みます",
+            AdviceKind.BackOut => "後ろを確かめながらゆっくり下がり、位置を直します",
             AdviceKind.PullForward => "ゆっくり前へ出て、位置を直します",
             AdviceKind.Park => "止まって「P」に入れます",
             _ => string.Empty,
         };
         _guideText.GetParent<Control>().Visible = _guideText.Text.Length > 0;
-        _marker.Visible = _showsGuide && !_practice.HasReversed;
+
+        // 止まる位置から動き出したら、枠は役目を終える。
+        var turned = Math.Abs(_practice.Vehicle.Pose.Heading - _practice.Lot.Start.Heading);
+        _marker.Visible = _showsGuide && !_practice.HasReversed && turned < 0.4 && !_practice.IsCompleted;
         _tires.TargetAngle = advice.Kind == AdviceKind.None
             ? null
-            : advice.WheelDegrees / SteeringConverter.MaxWheelDegrees * _practice.Spec.MaxSteerAngle;
+            : ToSteerAngle(advice.WheelDegrees);
     }
 
     private static string DescribeTarget(double degrees) => Math.Abs(degrees) switch
@@ -234,7 +310,7 @@ public partial class Main : Node3D
         }
         else
         {
-            _result.Visible = _practice.IsCompleted && !_recordPanel.Visible;
+            _result.Visible = _practice.IsCompleted && !_recordPanel.Visible && !_replayPanel.Visible;
         }
 
         _contactCount = _practice.ContactCount;
@@ -244,15 +320,18 @@ public partial class Main : Node3D
     /// <summary>記録を保存し、結果に添える文を返す。</summary>
     private string SaveRecord()
     {
-        var vehicle = _practice.Spec.Name;
-        var best = _records.Records
-            .Where(r => r.Task == Practice.TaskName && r.Vehicle == vehicle)
-            .Max(r => (int?)r.Score);
+        var best = GetRecords().Max(r => (int?)r.Score);
         var score = _practice.Score!.Value;
         try
         {
             _records.Add(new PracticeRecord(
-                DateTimeOffset.Now, Practice.TaskName, vehicle, _showsGuide, score, _practice.Result));
+                DateTimeOffset.Now,
+                ParkingLot.NameOf(_practice.Lot.Task),
+                _practice.Spec.Name,
+                _showsGuide,
+                score,
+                _practice.Result,
+                ParkingLot.NameOf(_practice.Lot.Difficulty)));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -262,21 +341,60 @@ public partial class Main : Node3D
 
         return best switch
         {
-            null => $"{vehicle}での最初の記録です",
-            { } value when score > value => $"{vehicle}での最高記録です(これまで {value}点)",
-            { } value => $"{vehicle}での最高は {value}点です",
+            null => "この条件での最初の記録です",
+            { } value when score > value => $"この条件での最高記録です(これまで {value}点)",
+            { } value => $"この条件での最高は {value}点です",
         };
     }
 
-    private void SelectVehicle(long index)
+    /// <summary>今と同じ課題、難しさ、車種の記録。</summary>
+    private PracticeRecord[] GetRecords() => [.. _records.Records.Where(r =>
+        r.Task == ParkingLot.NameOf(_practice.Lot.Task)
+        && r.Difficulty == ParkingLot.NameOf(_practice.Lot.Difficulty)
+        && r.Vehicle == _practice.Spec.Name)];
+
+    /// <summary>選ばれた課題と難しさの駐車場を作る。周りに停めてある車は、選んだ車種によらず普通車にする。</summary>
+    private ParkingLot CreateLot() => ParkingLot.Create(
+        (ParkingTask)_taskChoice.Selected, (Difficulty)_difficultyChoice.Selected, _vehicles[0]);
+
+    /// <summary>選ばれた課題、難しさ、車種に変えて、最初からやり直す。</summary>
+    private void ApplyChoices()
     {
-        _practice.SelectVehicle(_vehicles[index]);
-        _car.QueueFree();
-        _marker.QueueFree();
+        _practice.Configure(_vehicles[_vehicleChoice.Selected], CreateLot());
+        foreach (var node in (Node[])[_lotModel, _car, _marker])
+        {
+            RemoveChild(node);
+            node.QueueFree();
+        }
+
+        _lotModel = new LotModel(_practice.Lot, _vehicles[0]);
         _car = new PlayerCar(_practice.Spec);
         _marker = new StopMarker(_practice.Spec, _practice.Guide);
+        AddChild(_lotModel);
         AddChild(_car);
         AddChild(_marker);
+        FitTopCamera();
+        _recordPanel.Visible = false;
+    }
+
+    /// <summary>駐車し終えた後に、走行の振り返りを開く。開いていれば閉じる。</summary>
+    private void ToggleReplay()
+    {
+        _trackLine?.QueueFree();
+        _trackLine = null;
+        if (_replayPanel.Visible || !_practice.IsCompleted)
+        {
+            _replayPanel.Visible = false;
+            FitTopCamera();
+            return;
+        }
+
+        _recordPanel.Visible = false;
+        _menu.Visible = false;
+        _trackLine = new TrackLine(_practice.Track);
+        AddChild(_trackLine);
+        FitTopCameraToTrack();
+        _replayPanel.Open(_practice.Track);
     }
 
     private void ToggleRecords()
@@ -287,7 +405,14 @@ public partial class Main : Node3D
             return;
         }
 
-        _recordPanel.Open(_records.Records, _practice.Spec.Name);
+        if (_replayPanel.Visible)
+        {
+            ToggleReplay();
+        }
+
+        _recordPanel.Open(
+            GetRecords(),
+            $"{ParkingLot.NameOf(_practice.Lot.Task)}、{ParkingLot.NameOf(_practice.Lot.Difficulty)}、{_practice.Spec.Name}");
     }
 
     private void ToggleMenu() => _menu.Visible = !_menu.Visible;
@@ -379,6 +504,7 @@ public partial class Main : Node3D
         root.AddChild(_menu);
         root.AddChild(_result);
         root.AddChild(_recordPanel);
+        root.AddChild(_replayPanel);
         BuildMenu();
 
         var layer = new CanvasLayer();
@@ -438,17 +564,15 @@ public partial class Main : Node3D
         settings.AddThemeConstantOverride("separation", 10);
         columns.AddChild(settings);
 
-        var vehicle = new OptionButton { FocusMode = Control.FocusModeEnum.None };
-        foreach (var spec in _vehicles)
+        foreach (var choice in (OptionButton[])[_taskChoice, _difficultyChoice, _vehicleChoice])
         {
-            vehicle.AddItem($"車種: {spec.Name}");
+            choice.ItemSelected += _ => ApplyChoices();
+            settings.AddChild(choice);
         }
 
-        vehicle.ItemSelected += SelectVehicle;
-        settings.AddChild(vehicle);
         settings.AddChild(new Label
         {
-            Text = "車種を変えると、最初からやり直します",
+            Text = "どれかを変えると、最初からやり直します",
             Modulate = new Color(1, 1, 1, 0.7f),
         });
         _guideToggle.Toggled += shows => _showsGuide = shows;
@@ -480,9 +604,22 @@ public partial class Main : Node3D
                 + "P  R  N  D  シフト\n"
                 + "Q  左    W  前    E  右    S  後ろ    T  真上\n"
                 + "Backspace  やり直す (いつでも使えます)\n"
-                + "G  案内の切り替え    L  記録 (いつでも使えます)",
+                + "G  案内の切り替え    L  記録 (いつでも使えます)\n"
+                + "V  走行の振り返り (駐車し終えた後)",
         });
         SetSensitivity(slider.Value);
+    }
+
+    private static OptionButton NewChoice(string title, IEnumerable<string> names, int selected = 0)
+    {
+        var choice = new OptionButton { FocusMode = Control.FocusModeEnum.None };
+        foreach (var name in names)
+        {
+            choice.AddItem($"{title}: {name}");
+        }
+
+        choice.Selected = selected;
+        return choice;
     }
 
     private void SetSensitivity(double tilt)

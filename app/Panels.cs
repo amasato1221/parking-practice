@@ -48,7 +48,7 @@ public partial class ResultPanel : DarkPanel
     private readonly Label _note = new() { HorizontalAlignment = HorizontalAlignment.Center };
 
     /// <summary>画面を作る。</summary>
-    public ResultPanel(Action restart, Action showRecords)
+    public ResultPanel(Action restart, Action showReplay, Action showRecords)
     {
         // 駐車した車が見えるよう、右に寄せる。
         SizeFlagsHorizontal = SizeFlags.ShrinkEnd;
@@ -61,6 +61,7 @@ public partial class ResultPanel : DarkPanel
         rows.AddChild(_items);
         rows.AddChild(_note);
         rows.AddChild(NewButton("もう一度 (Backspace)", restart));
+        rows.AddChild(NewButton("走行を振り返る (V)", showReplay));
         rows.AddChild(NewButton("記録を見る (L)", showRecords));
         AddChild(rows);
     }
@@ -106,20 +107,21 @@ public partial class RecordPanel : DarkPanel
         AddChild(rows);
     }
 
-    /// <summary>1つの車種の記録を表示する。</summary>
-    public void Open(IEnumerable<PracticeRecord> all, string vehicle)
+    /// <summary>同じ条件で練習した記録を表示する。</summary>
+    /// <param name="records">古い順の記録。</param>
+    /// <param name="condition">条件の説明。</param>
+    public void Open(IReadOnlyList<PracticeRecord> records, string condition)
     {
-        var records = all.Where(r => r.Task == Practice.TaskName && r.Vehicle == vehicle).ToArray();
         var recent = records.TakeLast(Rows).ToArray();
-        _summary.Text = records.Length == 0
-            ? $"{Practice.TaskName}、{vehicle}の記録はまだありません"
-            : $"{Practice.TaskName}、{vehicle}: {records.Length}回、最高 {records.Max(r => r.Score)}点、"
+        _summary.Text = records.Count == 0
+            ? $"{condition}の記録はまだありません"
+            : $"{condition}: {records.Count}回、最高 {records.Max(r => r.Score)}点、"
                 + $"最近{recent.Length}回の平均 {recent.Average(r => r.Score):0}点";
-        _chart.Visible = records.Length > 1;
+        _chart.Visible = records.Count > 1;
         _chart.Scores = [.. records.TakeLast(30).Select(r => r.Score)];
 
         Clear(_table);
-        if (records.Length > 0)
+        if (records.Count > 0)
         {
             AddRow("日時", "点数", "左右", "前後", "傾き", "切り返し", "時間", "接触", "案内");
         }

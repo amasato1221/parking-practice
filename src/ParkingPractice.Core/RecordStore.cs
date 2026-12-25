@@ -9,8 +9,10 @@ namespace ParkingPractice.Core;
 /// <param name="Guided">手順の案内を出していたか。</param>
 /// <param name="Score">合計点。</param>
 /// <param name="Result">駐車の結果。</param>
+/// <param name="Difficulty">難しさの名前。難しさを選べなかった頃の記録には項目がないため、ふつうとみなす。</param>
 public sealed record PracticeRecord(
-    DateTimeOffset At, string Task, string Vehicle, bool Guided, int Score, ParkingResult Result);
+    DateTimeOffset At, string Task, string Vehicle, bool Guided, int Score, ParkingResult Result,
+    string Difficulty = "ふつう");
 
 /// <summary>練習の記録をPCの中のファイルに保存する(要件 F-07、N-06)。</summary>
 public sealed class RecordStore
@@ -69,5 +71,5 @@ public sealed class RecordStore
     }
 
     private static bool IsComplete(PracticeRecord? record) =>
-        record is { Task: not null, Vehicle: not null, Result: not null };
+        record is { Task: not null, Vehicle: not null, Result: not null, Difficulty: not null };
 }
